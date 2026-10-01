@@ -968,7 +968,7 @@
         "id": "command:bg",
         "kind": "command",
         "name": "bg",
-        "source": "src/extension.ts:747"
+        "source": "src/extension.ts:752"
       },
       {
         "availability": "always",
@@ -977,7 +977,7 @@
         "id": "command:bg-clear",
         "kind": "command",
         "name": "bg-clear",
-        "source": "src/extension.ts:790"
+        "source": "src/extension.ts:795"
       },
       {
         "availability": "always",
@@ -986,7 +986,7 @@
         "id": "command:bg-tasks",
         "kind": "command",
         "name": "bg-tasks",
-        "source": "src/extension.ts:782"
+        "source": "src/extension.ts:787"
       },
       {
         "availability": "feature:attribution",
@@ -1022,7 +1022,7 @@
         "id": "command:jobs",
         "kind": "command",
         "name": "jobs",
-        "source": "src/extension.ts:824"
+        "source": "src/extension.ts:829"
       },
       {
         "availability": "always",
@@ -1031,7 +1031,7 @@
         "id": "command:kill",
         "kind": "command",
         "name": "kill",
-        "source": "src/extension.ts:868"
+        "source": "src/extension.ts:873"
       },
       {
         "availability": "always",
@@ -1040,7 +1040,7 @@
         "id": "command:logs",
         "kind": "command",
         "name": "logs",
-        "source": "src/extension.ts:837"
+        "source": "src/extension.ts:842"
       },
       {
         "availability": "always",
@@ -1049,7 +1049,7 @@
         "id": "command:tasks",
         "kind": "command",
         "name": "tasks",
-        "source": "src/extension.ts:774"
+        "source": "src/extension.ts:779"
       }
     ],
     "eventbus": [
@@ -1107,7 +1107,7 @@
         "id": "renderer:background-task-notification",
         "kind": "renderer",
         "name": "background-task-notification",
-        "source": "src/extension.ts:648"
+        "source": "src/extension.ts:653"
       },
       {
         "availability": "feature:fusion",
@@ -1126,7 +1126,7 @@
         "id": "shortcut:ctrl+alt+b",
         "kind": "shortcut",
         "name": "ctrl+alt+b",
-        "source": "src/extension.ts:808"
+        "source": "src/extension.ts:813"
       },
       {
         "availability": "always",
@@ -1135,7 +1135,7 @@
         "id": "shortcut:ctrl+alt+c",
         "kind": "shortcut",
         "name": "ctrl+alt+c",
-        "source": "src/extension.ts:816"
+        "source": "src/extension.ts:821"
       },
       {
         "availability": "dock:shift+down",
@@ -1144,7 +1144,7 @@
         "id": "shortcut:shift+down",
         "kind": "shortcut",
         "name": "shift+down",
-        "source": "src/extension.ts:799"
+        "source": "src/extension.ts:804"
       }
     ],
     "tool": [
@@ -1261,7 +1261,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1155"
+        "source": "src/extension.ts:1161"
       },
       {
         "availability": "always",
@@ -1297,7 +1297,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1110"
+        "source": "src/extension.ts:1116"
       },
       {
         "availability": "any(feature:delegate,feature:fusion)",
@@ -1392,7 +1392,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:901"
+        "source": "src/extension.ts:906"
       },
       {
         "availability": "feature:attested",
@@ -1455,7 +1455,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1010"
+        "source": "src/extension.ts:1016"
       },
       {
         "availability": "always",
@@ -1481,7 +1481,7 @@
           "required": [],
           "type": "object"
         },
-        "source": "src/extension.ts:1079"
+        "source": "src/extension.ts:1085"
       },
       {
         "availability": "feature:fusion",
