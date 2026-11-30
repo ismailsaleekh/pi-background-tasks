@@ -62,7 +62,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:98480d246e890ee3dc1ed98cdb007cbbe016cdba896d700221a06132253393f2",
+      "authored_body_sha256": "sha256:49e29c7258e0e81f092a545a234d98fc61e33f80f7eaa1202404ca9cd592d3c1",
       "covers_sources": [
         "src/core/common.ts",
         "src/core/registry.ts",
@@ -989,7 +989,7 @@
         "id": "command:bg",
         "kind": "command",
         "name": "bg",
-        "source": "src/extension.ts:781"
+        "source": "src/extension.ts:803"
       },
       {
         "availability": "always",
@@ -998,7 +998,7 @@
         "id": "command:bg-clear",
         "kind": "command",
         "name": "bg-clear",
-        "source": "src/extension.ts:824"
+        "source": "src/extension.ts:846"
       },
       {
         "availability": "always",
@@ -1007,7 +1007,7 @@
         "id": "command:bg-tasks",
         "kind": "command",
         "name": "bg-tasks",
-        "source": "src/extension.ts:816"
+        "source": "src/extension.ts:838"
       },
       {
         "availability": "always",
@@ -1016,7 +1016,7 @@
         "id": "command:bg-update",
         "kind": "command",
         "name": "bg-update",
-        "source": "src/extension.ts:832"
+        "source": "src/extension.ts:854"
       },
       {
         "availability": "feature:attribution",
@@ -1052,7 +1052,7 @@
         "id": "command:jobs",
         "kind": "command",
         "name": "jobs",
-        "source": "src/extension.ts:881"
+        "source": "src/extension.ts:903"
       },
       {
         "availability": "always",
@@ -1061,7 +1061,7 @@
         "id": "command:kill",
         "kind": "command",
         "name": "kill",
-        "source": "src/extension.ts:925"
+        "source": "src/extension.ts:947"
       },
       {
         "availability": "always",
@@ -1070,7 +1070,7 @@
         "id": "command:logs",
         "kind": "command",
         "name": "logs",
-        "source": "src/extension.ts:894"
+        "source": "src/extension.ts:916"
       },
       {
         "availability": "always",
@@ -1079,7 +1079,7 @@
         "id": "command:tasks",
         "kind": "command",
         "name": "tasks",
-        "source": "src/extension.ts:808"
+        "source": "src/extension.ts:830"
       }
     ],
     "eventbus": [
@@ -1137,7 +1137,7 @@
         "id": "renderer:background-task-notification",
         "kind": "renderer",
         "name": "background-task-notification",
-        "source": "src/extension.ts:657"
+        "source": "src/extension.ts:676"
       },
       {
         "availability": "feature:fusion",
@@ -1156,7 +1156,7 @@
         "id": "shortcut:ctrl+alt+b",
         "kind": "shortcut",
         "name": "ctrl+alt+b",
-        "source": "src/extension.ts:865"
+        "source": "src/extension.ts:887"
       },
       {
         "availability": "always",
@@ -1165,7 +1165,7 @@
         "id": "shortcut:ctrl+alt+c",
         "kind": "shortcut",
         "name": "ctrl+alt+c",
-        "source": "src/extension.ts:873"
+        "source": "src/extension.ts:895"
       },
       {
         "availability": "dock:shift+down",
@@ -1174,7 +1174,7 @@
         "id": "shortcut:shift+down",
         "kind": "shortcut",
         "name": "shift+down",
-        "source": "src/extension.ts:856"
+        "source": "src/extension.ts:878"
       }
     ],
     "tool": [
@@ -1291,7 +1291,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1212"
+        "source": "src/extension.ts:1234"
       },
       {
         "availability": "always",
@@ -1327,7 +1327,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1167"
+        "source": "src/extension.ts:1189"
       },
       {
         "availability": "any(feature:delegate,feature:fusion)",
@@ -1422,7 +1422,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:958"
+        "source": "src/extension.ts:980"
       },
       {
         "availability": "feature:attested",
@@ -1485,7 +1485,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1067"
+        "source": "src/extension.ts:1089"
       },
       {
         "availability": "always",
@@ -1511,7 +1511,7 @@
           "required": [],
           "type": "object"
         },
-        "source": "src/extension.ts:1136"
+        "source": "src/extension.ts:1158"
       },
       {
         "availability": "feature:fusion",

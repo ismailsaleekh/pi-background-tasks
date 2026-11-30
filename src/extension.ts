@@ -69,7 +69,8 @@ import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.
  * - No Ctrl+B support for backgrounding an already-running built-in bash tool.
  * - Opted ordinary shell jobs can hand their same live process ownership to a
  *   fresh extension activation on real same-process reload only.
- * - No PID/file adoption, process-restart survival, or crash recovery.
+ * - No process-restart survival of a live owner, and no crash recovery: a survivor is only re-adopted by
+ *   the record it left behind (session start, or an explicit `/kill` of that id).
  */
 
 const STATUS_INTERVAL_MS = 1000;
@@ -252,6 +253,24 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     'host-result-reader',
     () => import('./core/host-results.js'),
   );
+
+  /**
+   * Resolve an id to a task, adopting it from its record when this process never had it. A task can
+   * outlive its owning process (`surviveReload`), and the panel keeps showing it; without this the
+   * only reachable answer was "Unknown background task ID".
+   */
+  const resolveOrAdopt = async (id: string): Promise<BgTask> => {
+    try {
+      return registry.resolveTask(id);
+    } catch (error) {
+      // Only an unknown id is worth a look on disk; an ambiguous prefix has an answer already.
+      if (!(error instanceof Error) || !error.message.startsWith('Unknown background task ID')) throw error;
+      const ctx = currentRegistryCtx;
+      const adopted = ctx === undefined ? undefined : await registry.adoptSurvivingTask(id.trim(), ctx);
+      if (adopted !== undefined) return adopted;
+      throw error;
+    }
+  };
 
   const registryContext = (ctx: ExtensionContext): BackgroundTaskContext => ({
     cwd: ctx.cwd,
@@ -712,6 +731,9 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     currentRegistryCtx = nextRegistryCtx;
     await registry.ensureRuntimeDir(nextRegistryCtx);
     if (disposed) return;
+    // A task whose owner died is still running and still shown; take it over so it stays controllable.
+    await registry.adoptSurvivingTasks(nextRegistryCtx);
+    if (disposed) return;
     updateUi(ctx);
     hostService.markReady();
     if (disposed) return;
@@ -939,7 +961,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     handler: async (args, ctx) => {
       try {
         currentCtx = ctx;
-        const task = registry.resolveTask(args.trim());
+        const task = await resolveOrAdopt(args.trim());
         await registry.stopTask(task, 'user');
         ctx.ui.notify(
           `Killed ${taskDisplayName(task)} (${task.id}). Output: ${task.outputPath}`,
@@ -1220,7 +1242,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     ],
     parameters: BgKillParams,
     async execute(_toolCallId, params) {
-      const task = registry.resolveTask(params.taskId);
+      const task = await resolveOrAdopt(params.taskId);
       await registry.stopTask(task, 'user');
       const message = `Killed background task ${taskDisplayName(task)} (${task.id}). Output: ${task.outputPath}`;
       return {

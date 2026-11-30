@@ -350,6 +350,13 @@ export interface BgTask extends Omit<BgTaskSnapshot, 'name'> {
   fusion?: FusionTaskFacts | undefined;
   /** In-memory same-process authority for an opted ordinary shell task; never serialized. */
   reloadExecution?: ReloadableShellExecutionV1 | undefined;
+  /**
+   * Set on a task adopted from disk after its owning process died. There is no child handle, stream or
+   * reload execution behind it, so it can only be signaled through what the record kept: its process group
+   * on POSIX, or the bare child pid on Windows, where `processGroupId` is unset and a tree outliving its
+   * leader is not claimed (no taskkill /T on this path).
+   */
+  survivedFrom?: { hostPid: number; childPid: number; processGroupId?: number } | undefined;
   /** Fresh-registry terminal host delivery state for an imported owner execution. */
   reloadHostDeliveryInFlight?: boolean | undefined;
   reloadHostDeliverySettled?: boolean | undefined;
