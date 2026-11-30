@@ -1,7 +1,7 @@
-import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import { execFile, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
@@ -82,6 +82,11 @@ export const MAX_RECENT_TASKS = 100;
 export const TERMINAL_PUBLICATION_MAX_ATTEMPTS = 3;
 export const TERMINAL_PUBLICATION_RETRY_MS = 100;
 export const TASK_ADMISSION_TIMEOUT_MS = 30_000;
+/** Slack between a record's age and its process's age before the pid is treated as reused. */
+export const PID_REUSE_TOLERANCE_MS = 60_000;
+const SURVIVOR_POLL_MS = 50;
+/** How long a SIGKILL gets to be observed before it counts as still alive. */
+const SURVIVOR_KILL_SETTLE_MS = 1_000;
 const TERMINAL_PUBLICATION_DIAGNOSTIC_CHARS = 500;
 const TELEMETRY_BUFFER_CHARS = 512 * 1024;
 
@@ -1261,8 +1266,7 @@ export class BackgroundTaskRegistry {
 
   async ensureRuntimeDir(ctx: BackgroundTaskContext): Promise<RuntimeDir> {
     if (this.runtimeDir) return this.runtimeDir;
-    const sessionId = sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`);
-    const runId = `${sessionId}-${String(process.pid)}`;
+    const runId = `${runDirPrefix(ctx)}${String(process.pid)}`;
     const runtimeDirAbs = join(ctx.cwd, '.pi', 'tasks', runId);
     const runtimeDirDisplay = join('.pi', 'tasks', runId);
     await mkdir(runtimeDirAbs, { recursive: true });
@@ -2645,10 +2649,190 @@ export class BackgroundTaskRegistry {
     throw new Error(`Unknown background task ID: ${id}`);
   }
 
+  /**
+   * Adopt a task whose owning process is gone, from the record it left behind.
+   *
+   * A record only survives its owner when the task opted into `surviveReload`; the child can outlive the
+   * process (reparented to init) while the in-memory map dies with it, so `resolveTask` cannot find an id
+   * the panel still shows. Anything else — another live owner, a dead child, a terminal status — is not
+   * adoptable. A dead child is closed as `failed` on the way out so the row does not stay running for
+   * ever. Only exact ids are adoptable: the id is joined into a path.
+   */
+  async adoptSurvivingTask(id: string, ctx: BackgroundTaskContext): Promise<BgTask | undefined> {
+    const known = this.tasks.get(id);
+    if (known) return known;
+    const found = await this.findSurvivingRecord(id, ctx);
+    if (found === undefined) return undefined;
+    // While the process named in the run directory is alive it still owns the task, whoever asks.
+    if (found.ownerPid !== undefined && isAlive(found.ownerPid)) return undefined;
+    const task = await this.survivingTaskFromRecord(found.path);
+    if (task === undefined) return undefined;
+    this.tasks.set(task.id, task);
+    this.armSurvivorTimeout(task);
+    return task;
+  }
+
+  /** Adopt every survivable record of this session, for a fresh process to serve after a restart. */
+  async adoptSurvivingTasks(ctx: BackgroundTaskContext): Promise<number> {
+    const prefix = runDirPrefix(ctx);
+    const own = `${prefix}${String(process.pid)}`;
+    let names: string[];
+    try {
+      names = await readdir(join(ctx.cwd, '.pi', 'tasks'));
+    } catch {
+      return 0;
+    }
+    const adopted: string[] = [];
+    for (const name of names) {
+      if (name === own) continue;
+      if (!name.startsWith(prefix)) continue;
+      let ids: string[];
+      try {
+        ids = (await readdir(join(ctx.cwd, '.pi', 'tasks', name))).filter((file) => file.endsWith('.json'));
+      } catch {
+        continue;
+      }
+      for (const file of ids) {
+        const id = file.slice(0, -'.json'.length);
+        if (this.tasks.has(id)) continue;
+        const task = await this.adoptSurvivingTask(id, ctx);
+        if (task !== undefined) adopted.push(id);
+      }
+    }
+    return adopted.length;
+  }
+
+  private async findSurvivingRecord(
+    id: string,
+    ctx: BackgroundTaskContext,
+  ): Promise<{ path: string; ownerPid: number | undefined } | undefined> {
+    if (!/^[A-Za-z0-9_-]+$/u.test(id)) return undefined;
+    const root = join(ctx.cwd, '.pi', 'tasks');
+    let dirs: string[];
+    try {
+      dirs = await readdir(root);
+    } catch {
+      return undefined;
+    }
+    // Any session's run directory: a continued or forked session has a new id, and an explicit id is
+    // unambiguous anyway — the live-owner check keeps another session's running task out of reach.
+    for (const dir of dirs) {
+      const candidate = join(root, dir, `${id}.json`);
+      if (existsSync(candidate)) return { path: candidate, ownerPid: ownerPidOf(dir) };
+    }
+    return undefined;
+  }
+
+  /** Build a task from a record, or answer `undefined` when the record is not an adoptable survivor. */
+  private async survivingTaskFromRecord(path: string): Promise<BgTask | undefined> {
+    let record: BgTaskSnapshot;
+    try {
+      record = JSON.parse(await readFile(path, 'utf8')) as BgTaskSnapshot;
+    } catch {
+      return undefined;
+    }
+    const survival = record.reloadSurvival;
+    if (record.status !== 'running' || record.surviveReload !== true || survival === undefined) return undefined;
+    if (!isAlive(survival.childPid)) {
+      // Nothing is left to adopt; close the record so it does not stay a running row for ever.
+      await this.closeLostRecord(path, record);
+      return undefined;
+    }
+    if (isAlive(survival.hostPid)) return undefined;
+    // A reused pid answers liveness too, so hold the record's age against the process's age — except on
+    // a platform without `ps` (win32), where liveness is all there is.
+    const ageMs = await processAgeMs(this.platform, survival.childPid);
+    if (ageMs !== undefined && Math.abs(ageMs - (this.now() - record.startTime)) > PID_REUSE_TOLERANCE_MS)
+      return undefined;
+    return taskFromSnapshot(record, path);
+  }
+
+  /** A survivor is signaled by its group and settled by polling; nothing else of it is wired any more. */
+  private async stopSurvivor(
+    task: BgTask,
+    survived: NonNullable<BgTask['survivedFrom']>,
+    kind: KillKind,
+    reason?: string,
+  ): Promise<BgTask> {
+    const target = survived.processGroupId ?? survived.childPid;
+    if (task.timeoutHandle !== undefined) clearTimeout(task.timeoutHandle);
+    task.timeoutHandle = undefined;
+    task.killKind = kind;
+    if (reason) task.error = reason;
+    signalGroup(this.platform, target);
+    task.signal = 'SIGTERM';
+    if (await this.awaitSurvivorExit(survived.childPid, this.stopWaitMs)) {
+      signalGroup(this.platform, target, 'SIGKILL');
+      task.signal = 'SIGKILL';
+      await this.awaitSurvivorExit(survived.childPid, SURVIVOR_KILL_SETTLE_MS);
+    }
+    // Mirror the ordinary terminal path: settle the task, then let the host hear it once.
+    const gone = !isAlive(survived.childPid);
+    task.status = kind === 'user' || kind === 'shutdown' ? 'killed' : 'failed';
+    task.endTime = this.now();
+    task.exitCode = null;
+    if (!gone) task.error ??= `Did not exit after SIGKILL (pid ${String(survived.childPid)})`;
+    else if (kind === 'user' || kind === 'shutdown')
+      task.error ??= 'Stopped after the process that started it was gone';
+    else task.error ??= `Ended by ${kind} after the process that started it was gone`;
+    // Nothing will deliver this one's notification; claim it so a restart cannot notify twice.
+    task.notified = true;
+    await this.writeMetadata(task);
+    this.onChange();
+    this.publishTerminal(task);
+    this.pruneOldTasks();
+    if (!gone) throw new Error(`Task ${task.id} (pid ${String(survived.childPid)}) did not exit after SIGKILL`);
+    return task;
+  }
+
+  /** A survivor keeps the deadline it was started with; no spawner timer is left to fire it. */
+  private armSurvivorTimeout(task: BgTask): void {
+    const seconds = task.timeoutSeconds;
+    if (seconds === undefined) return;
+    const dueMs = task.startTime + seconds * 1000 - this.now();
+    task.timeoutHandle = setTimeout(() => {
+      if (task.status !== 'running') return;
+      task.error = `Timed out after ${String(seconds)}s`;
+      void this.stopTask(task, 'timeout').catch(() => undefined);
+    }, Math.max(dueMs, 1));
+    // An adopted deadline must not keep a short-lived host or a test alive on its own.
+    task.timeoutHandle.unref?.();
+  }
+
+  /** Poll until the process is gone, answering whether it went within `timeoutMs`. */
+  private async awaitSurvivorExit(pid: number, timeoutMs: number): Promise<boolean> {
+    const deadline = this.now() + timeoutMs;
+    while (isAlive(pid) && this.now() < deadline) await delay(SURVIVOR_POLL_MS);
+    return isAlive(pid);
+  }
+
+  /** Close a running record whose process is gone: it can never finish, and a stale row never clears. */
+  private async closeLostRecord(path: string, lost: BgTaskSnapshot): Promise<void> {
+    const closed = taskFromSnapshot(
+      {
+        ...lost,
+        status: 'failed',
+        endTime: this.now(),
+        exitCode: null,
+        signal: null,
+        error: 'The process that started it was gone, and so was the task',
+        notified: true,
+      },
+      path,
+    );
+    try {
+      await this.writeMetadata(closed);
+    } catch {
+      /* a lost record is best-effort: the row is stale either way */
+    }
+  }
+
   async stopTask(task: BgTask, kind: KillKind, reason?: string): Promise<BgTask> {
     if (task.status !== 'running') {
       throw new Error(`Task ${task.id} is ${task.status}, not running`);
     }
+    if (task.survivedFrom !== undefined)
+      return this.stopSurvivor(task, task.survivedFrom, kind, reason);
     if (task.reloadExecution !== undefined) {
       return task.reloadExecution.requestStop(kind, reason);
     }
@@ -4078,4 +4262,94 @@ export class BackgroundTaskRegistry {
       this.tasks.delete(task.id);
     }
   }
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Elapsed milliseconds of a live pid, or `undefined` when the platform cannot answer.
+ *
+ * Liveness alone cannot tell an adopted id from a reused pid, so the record's own launch time is checked
+ * against this. `ps` is asked rather than `/proc` because macOS has no `/proc`.
+ */
+async function processAgeMs(platform: NodeJS.Platform, pid: number): Promise<number | undefined> {
+  if (platform === 'win32') return undefined;
+  const etime = await new Promise<string | undefined>((resolve) => {
+    execFile('ps', ['-p', String(pid), '-o', 'etime='], (error, stdout) => {
+      resolve(error === null ? stdout.trim() : undefined);
+    });
+  });
+  return etime === undefined ? undefined : parseEtimeMs(etime);
+}
+
+/** `[[dd-]hh:]mm:ss` as printed by `ps -o etime=`. */
+function parseEtimeMs(value: string): number | undefined {
+  const parts = value.split('-');
+  if (parts.length > 2) return undefined;
+  const days = parts.length === 2 ? Number(parts[0]) : 0;
+  const clock = (parts.length === 2 ? parts[1] : parts[0])?.split(':').map(Number) ?? [];
+  if (clock.length < 2 || clock.length > 3) return undefined;
+  const [hours, minutes, seconds] = clock.length === 3 ? clock : [0, ...clock];
+  const total = ((days * 24 + (hours as number)) * 3600 + (minutes as number) * 60 + (seconds as number)) * 1000;
+  return Number.isFinite(total) ? total : undefined;
+}
+
+/** A whole group where POSIX has one; a reparented child answers its own pid on Windows. */
+function signalGroup(platform: NodeJS.Platform, pid: number, signal: NodeJS.Signals = 'SIGTERM'): void {
+  try {
+    process.kill(platform === 'win32' ? pid : -pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** `<session>-`, the prefix every run directory of this session shares; derived in exactly one place. */
+function runDirPrefix(ctx: BackgroundTaskContext): string {
+  return `${sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`)}-`;
+}
+
+/** The pid in a run directory name (`<session>-<pid>`), which is the process that started it. */
+function ownerPidOf(runDirectory: string): number | undefined {
+  const pid = Number(/-(\d+)$/u.exec(runDirectory)?.[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+/** A record as a task, with its paths restored for this process. */
+function taskFromSnapshot(snapshot: BgTaskSnapshot, metadataAbsPath: string): BgTask {
+  const cwd = snapshot.cwd;
+  return {
+    ...snapshot,
+    name: snapshot.name ?? snapshot.id,
+    outputAbsPath: join(cwd, snapshot.outputPath),
+    metadataAbsPath,
+    terminalPublished: false,
+    terminalPublicationState: 'pending',
+    terminalPublishAttempts: 0,
+    waiters: [],
+    survivedFrom: snapshot.reloadSurvival === undefined
+      ? undefined
+      : {
+          hostPid: snapshot.reloadSurvival.hostPid,
+          childPid: snapshot.reloadSurvival.childPid,
+          ...(snapshot.reloadSurvival.posixProcessGroupId === undefined
+            ? {}
+            : { processGroupId: snapshot.reloadSurvival.posixProcessGroupId }),
+        },
+  };
 }
