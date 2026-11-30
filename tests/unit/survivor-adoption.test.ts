@@ -195,6 +195,23 @@ void describe('survivor adoption', () => {
     }
   });
 
+  void it('finds a record from another session when the id is named exactly', async () => {
+    const h = await setup();
+    const child = spawnIdleChild();
+    try {
+      // A continued or forked session has a new id, so its own earlier runs are another prefix.
+      await writeSurvivorRecord(h.cwd, 'bdead0019', child.pid, 'running', DEAD_HOST_PID, 'continued-elsewhere');
+      assert.equal(await h.registry.adoptSurvivingTasks(h.ctx), 0, 'the activation pass stays per session');
+      const task = await h.registry.adoptSurvivingTask('bdead0019', h.ctx);
+      assert.ok(task, 'an explicit id must still find it');
+      await h.registry.stopTask(task, 'user');
+      await waitUntil(() => !alive(child.pid), 'child exit');
+    } finally {
+      child.kill();
+      await rm(h.root, { recursive: true, force: true });
+    }
+  });
+
   void it('never adopts a running record that did not opt into survival', async () => {
     const h = await setup();
     const child = spawnIdleChild();
@@ -314,7 +331,8 @@ void describe('survivor adoption', () => {
     try {
       await writeSurvivorRecord(h.cwd, 'bdead0005', child.pid);
       await writeSurvivorRecord(h.cwd, 'bdead0006', DEAD_HOST_PID);
-      // Not this session, and this process's own run directory: neither is an orphan.
+      // Another session's record is left to that session's activation, and this process's own run
+      // directory is not an orphan.
       await writeSurvivorRecord(h.cwd, 'bdead0015', child.pid, 'running', DEAD_HOST_PID, 'other-session');
       await writeSurvivorRecord(h.cwd, 'bdead0016', child.pid, 'running', process.pid);
 

@@ -2131,9 +2131,9 @@ export class BackgroundTaskRegistry {
         catch {
             return undefined;
         }
+        // Any session's run directory: a continued or forked session has a new id, and an explicit id is
+        // unambiguous anyway — the live-owner check keeps another session's running task out of reach.
         for (const dir of dirs) {
-            if (!dir.startsWith(runDirPrefix(ctx)))
-                continue;
             const candidate = join(root, dir, `${id}.json`);
             if (existsSync(candidate))
                 return { path: candidate, ownerPid: ownerPidOf(dir) };
