@@ -30,8 +30,13 @@ const STATUS_INTERVAL_MS = 1000;
 // this is a UI-only read; a local 128KiB tail read per second is negligible and
 // gives thousands of lines of scrollback when the user pauses the live tail.
 const DETAIL_TAIL_BYTES = 128 * 1024;
+// Caps, not fixed sizes: both views shrink so the frame fits the overlay's row budget.
 const LIST_VISIBLE_ROWS = 14;
 const DETAIL_VISIBLE_OUTPUT_LINES = 12;
+const MIN_LIST_VISIBLE_ROWS = 1;
+const MIN_DETAIL_OUTPUT_LINES = 3;
+// Frame chrome: top border, header, subtitle, blank, blank, footer, bottom border.
+const FRAME_CHROME_ROWS = 7;
 const LIGHT_BLUE_BG = '\x1b[48;2;183;223;255m';
 const LIGHT_BLUE_FG = '\x1b[38;2;11;70;110m';
 const LIGHT_BLUE_BORDER = '\x1b[38;2;83;160;215m';
@@ -197,6 +202,11 @@ export interface StopAllResult {
 
 export interface TaskManagerOptions {
   initialTaskId?: string;
+  /**
+   * Rows the overlay host will actually display. Overlays clip the bottom of an oversized frame,
+   * so the manager sizes its scrolling windows against this budget. Infinity keeps the old fixed sizes.
+   */
+  maxFrameRows?: () => number;
   getTasks: () => BgTask[];
   stopTask: (task: BgTask) => Promise<void>;
   stopAllRunning: () => Promise<StopAllResult>;
@@ -222,6 +232,8 @@ export class BackgroundTasksManager implements Component {
   private tailError: string | undefined;
   private actionMessage: string | undefined;
   private confirmStopAllArmed = false;
+  private listVisibleRows = LIST_VISIBLE_ROWS;
+  private detailVisibleLines = DETAIL_VISIBLE_OUTPUT_LINES;
   private readonly lastBytesByTask = new Map<string, number>();
   private readonly recentActivityByTask = new Map<string, { delta: number; timestamp: number }>();
   private refreshTimer: NodeJS.Timeout;
@@ -312,13 +324,13 @@ export class BackgroundTasksManager implements Component {
       return;
     }
     if (matchesKey(data, 'pageUp')) {
-      this.selectedIndex = Math.max(0, this.selectedIndex - LIST_VISIBLE_ROWS);
+      this.selectedIndex = Math.max(0, this.selectedIndex - this.listVisibleRows);
       this.ensureSelectionVisible();
       this.tui.requestRender();
       return;
     }
     if (matchesKey(data, 'pageDown')) {
-      this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + LIST_VISIBLE_ROWS);
+      this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + this.listVisibleRows);
       this.ensureSelectionVisible();
       this.tui.requestRender();
       return;
@@ -373,11 +385,11 @@ export class BackgroundTasksManager implements Component {
       return;
     }
     if (matchesKey(data, 'pageUp')) {
-      this.scrollDetail(-DETAIL_VISIBLE_OUTPUT_LINES);
+      this.scrollDetail(-this.detailVisibleLines);
       return;
     }
     if (matchesKey(data, 'pageDown')) {
-      this.scrollDetail(DETAIL_VISIBLE_OUTPUT_LINES);
+      this.scrollDetail(this.detailVisibleLines);
       return;
     }
     if (data === 'r') {
@@ -433,8 +445,33 @@ export class BackgroundTasksManager implements Component {
 
   private ensureSelectionVisible(): void {
     if (this.selectedIndex < this.listScroll) this.listScroll = this.selectedIndex;
-    if (this.selectedIndex >= this.listScroll + LIST_VISIBLE_ROWS)
-      this.listScroll = this.selectedIndex - LIST_VISIBLE_ROWS + 1;
+    if (this.selectedIndex >= this.listScroll + this.listVisibleRows)
+      this.listScroll = this.selectedIndex - this.listVisibleRows + 1;
+  }
+
+  /** Rows the overlay host will display; Infinity when unknown, which keeps the fixed caps. */
+  private frameRowBudget(): number {
+    const rows = this.options.maxFrameRows?.();
+    return typeof rows === 'number' && Number.isFinite(rows) && rows > 0
+      ? Math.floor(rows)
+      : Number.POSITIVE_INFINITY;
+  }
+
+  private resolveListVisibleRows(): number {
+    const budget = this.frameRowBudget();
+    if (!Number.isFinite(budget)) return LIST_VISIBLE_ROWS;
+    // Reserve frame chrome plus the optional "Showing x-y of z" and action-message rows.
+    const reserved = FRAME_CHROME_ROWS + 1 + (this.actionMessage ? 1 : 0);
+    return Math.max(MIN_LIST_VISIBLE_ROWS, Math.min(LIST_VISIBLE_ROWS, budget - reserved));
+  }
+
+  private resolveDetailOutputLines(fixedBodyRows: number): number {
+    const budget = this.frameRowBudget();
+    if (!Number.isFinite(budget)) return DETAIL_VISIBLE_OUTPUT_LINES;
+    // Frame chrome + fixed detail rows + blank + "Output tail:" + box top/bottom/status rows.
+    const reserved = FRAME_CHROME_ROWS + fixedBodyRows + 2 + 3 + (this.actionMessage ? 1 : 0);
+    const fit = Math.min(DETAIL_VISIBLE_OUTPUT_LINES, budget - reserved);
+    return fit >= MIN_DETAIL_OUTPUT_LINES ? fit : Math.max(1, fit);
   }
 
   private async stopTaskFromUi(task: BgTask): Promise<void> {
@@ -510,7 +547,7 @@ export class BackgroundTasksManager implements Component {
 
   /** Scroll the detail output window. Scrolling up pauses the live tail; reaching the bottom resumes it. */
   private scrollDetail(delta: number): void {
-    const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
+    const maxTop = Math.max(0, this.detailLines.length - this.detailVisibleLines);
     if (maxTop === 0) return;
     if (this.detailFollow) {
       this.detailFollow = false;
@@ -594,6 +631,7 @@ export class BackgroundTasksManager implements Component {
   private renderList(width: number): string[] {
     const tasks = this.currentTasks();
     if (this.selectedIndex >= tasks.length) this.selectedIndex = Math.max(0, tasks.length - 1);
+    this.listVisibleRows = this.resolveListVisibleRows();
     this.ensureSelectionVisible();
 
     const allTasks = this.options.getTasks();
@@ -631,7 +669,7 @@ export class BackgroundTasksManager implements Component {
       body.push(this.theme.fg('dim', message));
     } else {
       const maxNameWidth = Math.max(12, width - 78);
-      const visible = tasks.slice(this.listScroll, this.listScroll + LIST_VISIBLE_ROWS);
+      const visible = tasks.slice(this.listScroll, this.listScroll + this.listVisibleRows);
       for (let i = 0; i < visible.length; i++) {
         const task = visible[i];
         if (!task) continue;
@@ -668,10 +706,10 @@ export class BackgroundTasksManager implements Component {
         if (selected) row = lightBlue(padAnsi(truncateToWidth(row, width - 4), width - 4));
         body.push(row);
       }
-      if (tasks.length > LIST_VISIBLE_ROWS) {
+      if (tasks.length > this.listVisibleRows) {
         const firstVisible = formatCount(this.listScroll + 1);
         const lastVisible = formatCount(
-          Math.min(tasks.length, this.listScroll + LIST_VISIBLE_ROWS),
+          Math.min(tasks.length, this.listScroll + this.listVisibleRows),
         );
         const totalVisible = formatCount(tasks.length);
         body.push(
@@ -711,24 +749,47 @@ export class BackgroundTasksManager implements Component {
         ` ${this.theme.fg('toolTitle', 'Description:')} ${truncateToWidth(task.description, width - 16)}`,
       );
     }
+    const placeholderRows = new Set<string>();
+    const pushRow = (text: string, placeholder = false): void => {
+      if (placeholder) placeholderRows.add(text);
+      body.push(text);
+    };
     const modelDetail = formatModelDetail(task);
-    body.push(
+    pushRow(
       ` ${this.theme.fg('toolTitle', 'Model:')} ${task.model ? this.theme.fg('accent', modelDetail) : this.theme.fg('dim', modelDetail)}`,
+      !task.model,
     );
     const context = formatContextDetail(task);
-    body.push(
+    pushRow(
       ` ${this.theme.fg('toolTitle', 'Context:')} ${contextColor(this.theme, task, context)}`,
+      !task.contextUsage?.contextWindow,
     );
-    body.push(
+    pushRow(
       ` ${this.theme.fg('toolTitle', 'Tokens:')} ${this.theme.fg('dim', formatTokenDetail(task))}`,
+      !task.tokenUsage || task.tokenUsage.totalTokens <= 0,
     );
-    body.push(
+    pushRow(
       ` ${this.theme.fg('toolTitle', 'Tools:')} ${this.theme.fg('dim', formatToolDetail(task))}`,
+      !task.toolUsage || (task.toolUsage.total <= 0 && task.toolUsage.failed <= 0),
     );
-    body.push(
-      ` ${this.theme.fg('toolTitle', 'Command:')} ${truncateToWidth(task.command, width - 13)}`,
-    );
+    body.push(` ${this.theme.fg('toolTitle', 'Command:')} ${truncateToWidth(task.command, width - 13)}`);
     if (task.error) body.push(` ${this.theme.fg('error', `Error: ${task.error}`)}`);
+    // Size the live-output window against the overlay's row budget so nothing below it gets clipped.
+    const fullLines = this.resolveDetailOutputLines(body.length);
+    if (fullLines >= MIN_DETAIL_OUTPUT_LINES || placeholderRows.size === 0) {
+      this.detailVisibleLines = fullLines;
+    } else {
+      // Very short terminals: drop the "not reported" placeholder rows before shrinking further.
+      const compact = body.filter((line) => !placeholderRows.has(line));
+      const compactLines = this.resolveDetailOutputLines(compact.length);
+      if (compactLines > fullLines) {
+        body.length = 0;
+        body.push(...compact);
+        this.detailVisibleLines = compactLines;
+      } else {
+        this.detailVisibleLines = fullLines;
+      }
+    }
     body.push('', ` ${this.theme.fg('toolTitle', 'Output tail:')}`);
     body.push(...this.renderOutputBox(width - 4));
     if (this.actionMessage) body.push(this.theme.fg('warning', ` ${this.actionMessage}`));
@@ -749,12 +810,13 @@ export class BackgroundTasksManager implements Component {
     } else if (this.detailLines.length === 0) {
       lines.push(row(this.theme.fg('dim', 'No output yet')));
     } else {
-      const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
+      const visibleLines = this.detailVisibleLines;
+      const maxTop = Math.max(0, this.detailLines.length - visibleLines);
       const start = this.detailFollow ? maxTop : Math.min(this.detailScrollTop, maxTop);
-      const windowLines = this.detailLines.slice(start, start + DETAIL_VISIBLE_OUTPUT_LINES);
+      const windowLines = this.detailLines.slice(start, start + visibleLines);
       for (const line of windowLines) lines.push(row(this.theme.fg('toolOutput', line)));
     }
-    while (lines.length < DETAIL_VISIBLE_OUTPUT_LINES + 1) lines.push(row());
+    while (lines.length < this.detailVisibleLines + 1) lines.push(row());
     lines.push(bottom);
     lines.push(` ${this.theme.fg('dim', this.outputStatusLine())}`);
     return lines;
@@ -763,9 +825,9 @@ export class BackgroundTasksManager implements Component {
   private outputStatusLine(): string {
     const total = this.detailLines.length;
     if (!this.detailFollow && total > 0) {
-      const maxTop = Math.max(0, total - DETAIL_VISIBLE_OUTPUT_LINES);
+      const maxTop = Math.max(0, total - this.detailVisibleLines);
       const start = Math.min(this.detailScrollTop, maxTop);
-      const end = Math.min(total, start + DETAIL_VISIBLE_OUTPUT_LINES);
+      const end = Math.min(total, start + this.detailVisibleLines);
       return `lines ${formatCount(start + 1)}\u2013${formatCount(end)} of ${formatCount(total)} · ↑/↓ PgUp/PgDn scroll · ↓ at bottom follows`;
     }
     const suffix = this.tailTruncated ? ` of ${formatSize(this.tailTotalBytes)}` : '';
