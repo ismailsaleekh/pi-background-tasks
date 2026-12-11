@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
-import { DEFAULT_LOG_BYTES, MAX_LOG_BYTES, deriveCompletionDeliveryGuidance, deriveTaskNameFromCommand, formatSnapshotList, formatUpdateSegment, isNewerVersion, normalizeMaxBytes, normalizeTaskName, parseBgCommandArgs, taskDisplayName, truncateChars, ReloadSurvivalError, rejectSurvivalForTaskKind, } from './core/common.js';
+import { DEFAULT_LOG_BYTES, MAX_LOG_BYTES, deriveCompletionDeliveryGuidance, deriveTaskNameFromCommand, formatSnapshotList, formatUpdateSegment, isNewerVersion, normalizeMaxBytes, normalizeTaskName, parseBgCommandArgs, shownStatus, taskDisplayName, truncateChars, ReloadSurvivalError, rejectSurvivalForTaskKind, } from './core/common.js';
 import { fetchLatestVersion, readPackageInfo, } from './core/update-check.js';
 import { BackgroundTaskRegistry } from './core/registry.js';
 import { getProcessReloadShellOwnerV1, makeReloadShellIdentity, } from './core/reload-shell-owner.js';
@@ -20,7 +20,8 @@ import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.
  * - No Ctrl+B support for backgrounding an already-running built-in bash tool.
  * - Opted ordinary shell jobs can hand their same live process ownership to a
  *   fresh extension activation on real same-process reload only.
- * - No PID/file adoption, process-restart survival, or crash recovery.
+ * - No process-restart survival of a live owner, and no crash recovery: a survivor is only re-adopted by
+ *   the record it left behind (session start, or an explicit `/kill` of that id).
  */
 const STATUS_INTERVAL_MS = 1000;
 const COMMAND_PREVIEW_CHARS = 90;
@@ -125,6 +126,26 @@ export default async function backgroundTasksExtension(pi) {
     const activationCloseFence = new SynchronousActivationCloseFence();
     const taskManagerLoader = new LazyModule('background-task-manager', () => import('./ui/background-tasks-manager.js'));
     const hostResultLoader = new LazyModule('host-result-reader', () => import('./core/host-results.js'));
+    /**
+     * Resolve an id to a task, adopting it from its record when this process never had it. A task can
+     * outlive its owning process (`surviveReload`), and the panel keeps showing it; without this the
+     * only reachable answer was "Unknown background task ID".
+     */
+    const resolveOrAdopt = async (id) => {
+        try {
+            return registry.resolveTask(id);
+        }
+        catch (error) {
+            // Only an unknown id is worth a look on disk; an ambiguous prefix has an answer already.
+            if (!(error instanceof Error) || !error.message.startsWith('Unknown background task ID'))
+                throw error;
+            const ctx = currentRegistryCtx;
+            const adopted = ctx === undefined ? undefined : await registry.adoptSurvivingTask(id.trim(), ctx);
+            if (adopted !== undefined)
+                return adopted;
+            throw error;
+        }
+    };
     const registryContext = (ctx) => ({
         cwd: ctx.cwd,
         sessionId: ctx.sessionManager.getSessionId(),
@@ -476,20 +497,25 @@ export default async function backgroundTasksExtension(pi) {
         }
     }
     pi.registerMessageRenderer('background-task-notification', (message, _options, theme) => {
-        const task = message.details;
-        const status = task?.status ?? 'completed';
-        const color = status === 'completed'
-            ? 'success'
-            : status === 'failed'
-                ? 'error'
-                : status === 'killed'
-                    ? 'warning'
-                    : 'accent';
-        const id = task?.id ?? 'background task';
-        const name = task ? taskDisplayName(task) : 'Background task';
-        const output = task?.outputPath ? `\n${theme.fg('dim', `Output: ${task.outputPath}`)}` : '';
-        const error = task?.error ? `\n${theme.fg('error', task.error)}` : '';
-        return new Text(`${theme.fg(color, `[bg ${status}]`)} ${theme.fg('accent', name)} ${theme.fg('dim', `(${id})`)}${output}${error}`, 0, 0);
+        const details = message.details;
+        // A takeover after a restart announces every task it settled in one notice.
+        const tasks = details?.tasks !== undefined && details.tasks.length > 0 ? details.tasks : [details];
+        const line = (task) => {
+            const status = task === undefined ? 'completed' : shownStatus(task);
+            const color = status === 'completed'
+                ? 'success'
+                : status === 'failed'
+                    ? 'error'
+                    : status === 'killed' || status === 'interrupted'
+                        ? 'warning'
+                        : 'accent';
+            const id = task?.id ?? 'background task';
+            const name = task ? taskDisplayName(task) : 'Background task';
+            const output = task?.outputPath ? `\n${theme.fg('dim', `Output: ${task.outputPath}`)}` : '';
+            const error = task?.error ? `\n${theme.fg('error', task.error)}` : '';
+            return `${theme.fg(color, `[bg ${status}]`)} ${theme.fg('accent', name)} ${theme.fg('dim', `(${id})`)}${output}${error}`;
+        };
+        return new Text(tasks.map(line).join('\n'), 0, 0);
     });
     async function scheduleUpdateCheck(ctx) {
         if (disposed || updateCheckStarted)
@@ -529,6 +555,14 @@ export default async function backgroundTasksExtension(pi) {
         const nextRegistryCtx = currentRegistryCtx ?? registryContext(ctx);
         currentRegistryCtx = nextRegistryCtx;
         await registry.ensureRuntimeDir(nextRegistryCtx);
+        if (disposed)
+            return;
+        // A task whose owner died is still running and still shown; take it over so it stays controllable.
+        await registry.adoptSurvivingTasks(nextRegistryCtx);
+        // Tasks already announced, or suppressed as stale legacy records on adoption, are not news to this session.
+        for (const task of registry.allTasks())
+            if (task.status !== 'running' && task.notified)
+                seenTaskIds.add(task.id);
         if (disposed)
             return;
         updateUi(ctx);
@@ -734,7 +768,7 @@ export default async function backgroundTasksExtension(pi) {
         handler: async (args, ctx) => {
             try {
                 currentCtx = ctx;
-                const task = registry.resolveTask(args.trim());
+                const task = await resolveOrAdopt(args.trim());
                 await registry.stopTask(task, 'user');
                 ctx.ui.notify(`Killed ${taskDisplayName(task)} (${task.id}). Output: ${task.outputPath}`, 'info');
                 updateUi(ctx);
@@ -960,7 +994,7 @@ export default async function backgroundTasksExtension(pi) {
         ],
         parameters: BgKillParams,
         async execute(_toolCallId, params) {
-            const task = registry.resolveTask(params.taskId);
+            const task = await resolveOrAdopt(params.taskId);
             await registry.stopTask(task, 'user');
             const message = `Killed background task ${taskDisplayName(task)} (${task.id}). Output: ${task.outputPath}`;
             return {

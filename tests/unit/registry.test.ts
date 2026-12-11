@@ -1589,7 +1589,9 @@ setInterval(() => {}, 1000);
       });
       const spawn = lastSpawn(h);
       assert.equal(task.command, command);
-      assert.equal(spawn.args.at(-1), command);
+      const spawned = String(spawn.args.at(-1));
+      assert.ok(spawned.endsWith(`\n${command}`), 'the command bytes follow the exit-status prelude unchanged');
+      assert.match(spawned, /^__pi_bg_signal=\n__pi_bg_exit_status\(\) \{/u);
       assert.equal(JSON.parse(readFileSync(task.metadataAbsPath, 'utf8')).command, command);
     } finally {
       await cleanup(h.root);

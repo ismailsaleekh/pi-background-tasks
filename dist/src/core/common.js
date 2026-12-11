@@ -645,9 +645,17 @@ export function snapshot(task) {
         telemetryUnavailableReason: task.telemetryUnavailableReason,
         shellPolicy: task.shellPolicy,
         attestationPath: task.attestationPath,
+        endReason: task.endReason,
+        hostBootId: task.hostBootId,
+        hostStartedAt: task.hostStartedAt,
+        exitCodePath: task.exitCodePath,
         delegate: task.delegate,
         fusion: task.fusion,
     };
+}
+/** A task's state for a reader: one the tool settled after a restart or a stopping signal is interrupted, whatever status it carries. */
+export function shownStatus(task) {
+    return task.endReason === 'interrupted' ? 'interrupted' : task.status;
 }
 export function formatSnapshotList(tasks, now = Date.now()) {
     if (tasks.length === 0)
@@ -662,7 +670,7 @@ export function formatSnapshotList(tasks, now = Date.now()) {
                     ? '■'
                     : '✗';
         const age = formatDuration((task.endTime ?? now) - task.startTime);
-        const code = task.exitCode !== undefined ? ` exit=${String(task.exitCode)}` : '';
+        const code = task.exitCode !== undefined && task.exitCode !== null ? ` exit=${String(task.exitCode)}` : '';
         const pid = task.pid !== undefined ? ` pid=${String(task.pid)}` : '';
         const error = task.error ? ` error=${truncateChars(task.error, 80)}` : '';
         const telemetry = [
@@ -674,7 +682,7 @@ export function formatSnapshotList(tasks, now = Date.now()) {
             .filter(Boolean)
             .join(' ');
         const telemetryText = telemetry ? ` ${telemetry}` : '';
-        return `${statusIcon} ${task.id} ${task.status} ${age}${code}${pid}${telemetryText} — ${truncateChars(taskDisplayName(task), COMMAND_PREVIEW_CHARS)}${error}\n    output: ${task.outputPath}`;
+        return `${statusIcon} ${task.id} ${shownStatus(task)} ${age}${code}${pid}${telemetryText} — ${truncateChars(taskDisplayName(task), COMMAND_PREVIEW_CHARS)}${error}\n    output: ${task.outputPath}`;
     })
         .join('\n');
 }

@@ -565,7 +565,10 @@ void describe('real Pi reload shell survival', { concurrency: false }, () => {
       copiedPid = defaultTask.pid;
       assert.equal(defaultTask.surviveReload, false);
       await h.session.reload();
-      await assert.rejects(() => status(h.session, defaultTask.id), /Unknown background task ID/u);
+      // The reload stopped it; the fresh registry still knows it, as interrupted by the shutdown.
+      const afterReload = await status(h.session, defaultTask.id);
+      assert.equal(afterReload.status, 'killed');
+      assert.equal(afterReload.endReason, 'interrupted');
       if (copiedPid !== undefined) {
         await waitFor(() => !pidExists(copiedPid as number), 'default reload child exit');
       }

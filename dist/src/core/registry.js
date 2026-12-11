@@ -1,7 +1,7 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createWriteStream, existsSync, readFileSync } from 'node:fs';
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import { boundedRead, deriveTaskNameFromCommand, escapeXml, formatAgentActivityLine, formatDuration, isJsonObject, normalizeTaskName, parseAgentActivity, parseJsonText, rejectSurvivalForTaskKind, resolveShellPolicy, sanitizePathSegment, shellInvocationForPolicy, shellPolicySnapshot, shellQuote, snapshot, taskDisplayName, ReloadSurvivalError, } from './common.js';
@@ -19,6 +19,13 @@ export const MAX_RECENT_TASKS = 100;
 export const TERMINAL_PUBLICATION_MAX_ATTEMPTS = 3;
 export const TERMINAL_PUBLICATION_RETRY_MS = 100;
 export const TASK_ADMISSION_TIMEOUT_MS = 30_000;
+/** Slack between a record's age and its process's age before the pid is treated as reused. */
+export const PID_REUSE_TOLERANCE_MS = 60_000;
+const SURVIVOR_POLL_MS = 50;
+/** How often an adopted task's process is checked for having exited on its own. */
+const SURVIVOR_WATCH_MS = 2000;
+/** How long a SIGKILL gets to be observed before it counts as still alive. */
+const SURVIVOR_KILL_SETTLE_MS = 1_000;
 const TERMINAL_PUBLICATION_DIAGNOSTIC_CHARS = 500;
 const TELEMETRY_BUFFER_CHARS = 512 * 1024;
 export class BackgroundTaskAdmissionClosedError extends Error {
@@ -721,6 +728,11 @@ export class BackgroundTaskRegistry {
     setShuttingDown(value) {
         if (value) {
             this.shuttingDown = true;
+            for (const task of this.tasks.values()) {
+                if (task.survivorWatch !== undefined)
+                    clearInterval(task.survivorWatch);
+                task.survivorWatch = undefined;
+            }
             this.closeTaskAdmissions();
             this.closeTerminalPublication('registry_shutdown');
             return;
@@ -912,8 +924,7 @@ export class BackgroundTaskRegistry {
     async ensureRuntimeDir(ctx) {
         if (this.runtimeDir)
             return this.runtimeDir;
-        const sessionId = sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`);
-        const runId = `${sessionId}-${String(process.pid)}`;
+        const runId = `${runDirPrefix(ctx)}${String(process.pid)}`;
         const runtimeDirAbs = join(ctx.cwd, '.pi', 'tasks', runId);
         const runtimeDirDisplay = join('.pi', 'tasks', runId);
         await mkdir(runtimeDirAbs, { recursive: true });
@@ -1095,6 +1106,7 @@ export class BackgroundTaskRegistry {
             shellPolicy: shellPolicySnapshot(shellPolicy),
             waiters: [],
         };
+        stampHostIdentity(task);
         const launchNonce = randomBytes(16).toString('hex');
         this.assertTaskAdmissionOpen('a background task', admission);
         this.tasks.set(id, task);
@@ -1237,6 +1249,10 @@ export class BackgroundTaskRegistry {
                 await rm(wrapperAbsPath, { force: true });
             throw error;
         }
+        const telemetryWrapped = commandToSpawn !== normalizedCommand;
+        const exitCodeAbsPath = shellPolicy.supportsPosixFunctionWrapper ? join(dir.abs, `${id}.exit`) : undefined;
+        if (exitCodeAbsPath !== undefined)
+            commandToSpawn = `${exitStatusPrelude(exitCodeAbsPath)}${commandToSpawn}`;
         const invocation = commandToSpawn === normalizedCommand
             ? baseInvocation
             : shellInvocationForPolicy(commandToSpawn, shellPolicy);
@@ -1277,8 +1293,11 @@ export class BackgroundTaskRegistry {
             shellPolicy: shellPolicySnapshot(shellPolicy),
             waiters: [],
         };
-        if (commandToSpawn !== normalizedCommand)
+        if (telemetryWrapped)
             task.telemetryWrapped = true;
+        stampHostIdentity(task);
+        if (exitCodeAbsPath !== undefined)
+            task.exitCodePath = join(dir.display, `${id}.exit`);
         if (piTelemetryRequested && !shellPolicy.supportsPosixFunctionWrapper) {
             task.telemetryUnavailableReason =
                 shellPolicy.dialect === 'cmd'
@@ -1323,7 +1342,10 @@ export class BackgroundTaskRegistry {
                 this.writeNotice(task, `\n[background task spawn error: ${error.message}]\n`);
                 void this.finalizeTask(task, 'failed', null, undefined, error.message);
             });
-            child.on('close', (code, signalName) => {
+            child.on('close', (closeCode, closeSignal) => {
+                const trapped = closeSignal === null && closeCode !== null && closeCode > 128 ? trappedSignalOf(task) : undefined;
+                const code = trapped === undefined ? closeCode : null;
+                const signalName = trapped ?? closeSignal;
                 let status;
                 let error;
                 if (task.killKind === 'user' || task.killKind === 'shutdown') {
@@ -1337,7 +1359,12 @@ export class BackgroundTaskRegistry {
                     status = 'failed';
                     error = task.error ?? `Output exceeded cap of ${formatSize(this.maxOutputBytes)}`;
                 }
-                else if ((code ?? 0) === 0) {
+                else if (trapped !== undefined) {
+                    status = 'failed';
+                    task.endReason = 'interrupted';
+                    error = interruptedBySignal(trapped);
+                }
+                else if (code === 0) {
                     status = 'completed';
                 }
                 else {
@@ -1485,6 +1512,7 @@ export class BackgroundTaskRegistry {
             terminalPublicationGate: request.terminalPublicationGate,
             waiters: [],
         };
+        stampHostIdentity(task);
         this.assertTaskAdmissionOpen('a managed background task', admission);
         this.tasks.set(task.id, task);
         const stream = createWriteStream(outputAbsPath, { flags: 'a', encoding: 'utf8' });
@@ -1629,6 +1657,7 @@ export class BackgroundTaskRegistry {
             terminalPublishAttempts: 0,
             waiters: [],
         };
+        stampHostIdentity(task);
         this.assertTaskAdmissionOpen('a delegate task', admission);
         this.tasks.set(id, task);
         const stream = createWriteStream(outputAbsPath, { flags: 'a', encoding: 'utf8' });
@@ -1671,7 +1700,7 @@ export class BackgroundTaskRegistry {
                     status = 'failed';
                     error = task.error ?? `Timed out after ${String(request.timeoutSeconds ?? 0)}s`;
                 }
-                else if ((code ?? 0) === 0) {
+                else if (code === 0) {
                     status = 'completed';
                 }
                 else {
@@ -1818,6 +1847,7 @@ export class BackgroundTaskRegistry {
             terminalPublishAttempts: 0,
             waiters: [],
         };
+        stampHostIdentity(task);
         const admissionArtifacts = [
             paths.outputAbsPath,
             paths.eventsAbsPath,
@@ -1947,6 +1977,9 @@ export class BackgroundTaskRegistry {
             clearTimeout(task.timeoutHandle);
         if (this.platform === 'win32')
             this.clearKillEscalationTimer(task);
+        // Stopped because its pi process shut down (a PI WEB daemon restart, a reload, quit), not by anyone's choice.
+        if (task.killKind === 'shutdown')
+            task.endReason = 'interrupted';
         let finalStatus = status;
         let finalError = error;
         const posixForceFailure = await this.awaitPosixProcessGroupBeforeTerminal(task);
@@ -2055,10 +2088,356 @@ export class BackgroundTaskRegistry {
             throw new Error(`Ambiguous task ID prefix "${id}": ${matches.map((task) => task.id).join(', ')}`);
         throw new Error(`Unknown background task ID: ${id}`);
     }
+    /**
+     * Take over a task whose owning process is gone, from the record it left behind.
+     *
+     * The registry lives in one process; when that process stops (a PI WEB daemon restart, a crash, a
+     * reboot) its run directory stays on disk but no process answers for it, so the session that reopens
+     * would not know its own tasks. Every record of such a directory is taken over here:
+     * - a running task whose process is still alive, and is the same process (same boot, matching age),
+     *   is adopted, whatever kind of task it is (on win32, where `ps` cannot give the age, only an ordinary
+     *   shell task is adopted, on liveness alone): signaled by its process group and watched until it exits, when its own
+     *   exit-status file (`exitCodePath`) gives the result and the session is notified once;
+     * - a running task whose process is gone finishes as `failed` with `endReason: 'interrupted'`, unless
+     *   its exit-status file says how it ended; the session is notified once;
+     * - a terminal task is known again, so `bg_status` and `bg_result` answer for it; one whose owner died
+     *   before notifying is notified now.
+     * A directory whose process is alive on this boot still owns its tasks. Only exact ids are taken: the
+     * id is joined into a path.
+     */
+    async adoptSurvivingTask(id, ctx) {
+        const known = this.tasks.get(id);
+        if (known)
+            return known;
+        const found = await this.findSurvivingRecord(id, ctx);
+        if (found === undefined)
+            return undefined;
+        const late = [];
+        const task = await this.takeOverRecord(found.path, found.ownerPid, late);
+        await this.deliverLateTerminals(late);
+        return task;
+    }
+    /** Take over every record of this session left by a process that is gone, for a fresh process after a restart. */
+    async adoptSurvivingTasks(ctx) {
+        const prefix = runDirPrefix(ctx);
+        let names;
+        try {
+            names = await readdir(join(ctx.cwd, '.pi', 'tasks'));
+        }
+        catch {
+            return 0;
+        }
+        let adopted = 0;
+        const late = [];
+        for (const name of names) {
+            if (!name.startsWith(prefix))
+                continue;
+            let files;
+            try {
+                files = (await readdir(join(ctx.cwd, '.pi', 'tasks', name))).filter((file) => file.endsWith('.json'));
+            }
+            catch {
+                continue;
+            }
+            for (const file of files) {
+                const id = file.slice(0, -'.json'.length);
+                if (!/^[A-Za-z0-9_-]+$/u.test(id) || this.tasks.has(id))
+                    continue;
+                const task = await this.takeOverRecord(join(ctx.cwd, '.pi', 'tasks', name, file), ownerPidOf(name), late);
+                if (task !== undefined)
+                    adopted += 1;
+            }
+        }
+        this.pruneOldTasks();
+        await this.deliverLateTerminals(late);
+        return adopted;
+    }
+    /** Take over one record: add it to the registry, watch it when adopted, and queue its notice when it settled late. */
+    async takeOverRecord(path, ownerPid, late) {
+        const taken = await this.taskOfGoneOwner(path, ownerPid);
+        if (taken === undefined)
+            return undefined;
+        const { task, settledNow } = taken;
+        if (this.tasks.has(task.id))
+            return this.tasks.get(task.id);
+        this.tasks.set(task.id, task);
+        if (task.status === 'running') {
+            this.armSurvivorTimeout(task);
+            this.watchSurvivor(task);
+        }
+        else if (settledNow || !task.notified) {
+            late.push(task);
+        }
+        return task;
+    }
+    async findSurvivingRecord(id, ctx) {
+        if (!/^[A-Za-z0-9_-]+$/u.test(id))
+            return undefined;
+        const root = join(ctx.cwd, '.pi', 'tasks');
+        let dirs;
+        try {
+            dirs = await readdir(root);
+        }
+        catch {
+            return undefined;
+        }
+        // Any session's run directory: a continued or forked session has a new id, and an explicit id is
+        // unambiguous anyway — the live-owner check keeps another session's running task out of reach.
+        for (const dir of dirs) {
+            const candidate = join(root, dir, `${id}.json`);
+            if (existsSync(candidate))
+                return { path: candidate, ownerPid: ownerPidOf(dir) };
+        }
+        return undefined;
+    }
+    /**
+     * A task from a record whose owner is gone, or `undefined` when the record is unreadable or a live process
+     * still owns it. A running record comes back adopted when its process is the same one (same boot, matching
+     * age), whatever kind of task it is, so it can still be stopped; otherwise it is settled (from its
+     * exit-status file, or as interrupted) and written back (`settledNow`).
+     */
+    async taskOfGoneOwner(path, ownerPid) {
+        let record;
+        try {
+            record = JSON.parse(await readFile(path, 'utf8'));
+        }
+        catch {
+            return undefined;
+        }
+        const bootId = readBootId();
+        const rebooted = record.hostBootId !== undefined && bootId !== undefined && record.hostBootId !== bootId;
+        const owner = rebooted ? 'gone' : await this.ownerOf(record, ownerPid);
+        if (owner === 'other')
+            return undefined;
+        if (record.status !== 'running') {
+            const task = { ...taskFromSnapshot(record, path), finalized: true, terminalPublished: true, terminalPublicationState: 'delivered' };
+            // A record from a version that wrote no identity was left by the old behaviour (killed at shutdown,
+            // never notified); announcing those now would be a flood of stale notices, so it is only known again.
+            if (!writtenWithIdentity(record))
+                task.notified = true;
+            return { task, settledNow: false };
+        }
+        // This very process holds its own running records (a same-process reload hands them over itself).
+        if (owner === 'self')
+            return undefined;
+        const childPid = record.reloadSurvival?.childPid ?? record.pid;
+        if (!rebooted && childPid !== undefined && isAlive(childPid)) {
+            // A reused pid answers liveness too, so hold the record's age against the process's age. Where `ps`
+            // cannot answer (win32), liveness is all there is for a shell task; anything else is not adopted blind.
+            const ageMs = await processAgeMs(this.platform, childPid);
+            const sameProcess = ageMs === undefined
+                ? this.platform === 'win32' && isOrdinaryShellRecord(record)
+                : Math.abs(ageMs - (this.now() - record.startTime)) <= PID_REUSE_TOLERANCE_MS;
+            // A live task that records no exit status (a delegate, Fusion or attested run) could only be settled
+            // Interrupted when it ends, even after a success: it is left running, as its record says.
+            const settlesItself = record.exitCodePath !== undefined || record.surviveReload === true || (this.platform === 'win32' && isOrdinaryShellRecord(record));
+            if (sameProcess && !settlesItself)
+                return undefined;
+            if (sameProcess) {
+                const task = taskFromSnapshot(record, path);
+                task.survivedFrom ??= {
+                    hostPid: ownerPid ?? 0,
+                    childPid,
+                    ...(this.platform === 'win32' ? {} : { processGroupId: childPid }),
+                };
+                return { task, settledNow: false };
+            }
+        }
+        const gone = taskFromSnapshot(record, path);
+        if (!writtenWithIdentity(record))
+            gone.notified = true;
+        const task = await this.settleGoneTask(gone, rebooted, ownerPid);
+        return { task, settledNow: true };
+    }
+    /**
+     * Who owns a record by its run directory's pid: this process (`self`), another live process that is the
+     * one that wrote it (`other`), or nobody (`gone`). A pid alive on the same boot is only the owner when it
+     * started no later than the record says its owner did; a later one inherited the number (a container
+     * restarts its pids from 1, any machine reuses them).
+     */
+    async ownerOf(record, ownerPid) {
+        if (ownerPid === undefined)
+            return 'gone';
+        const writerStartedAt = record.hostStartedAt;
+        const startedTooLate = (startedAt) => writerStartedAt !== undefined && startedAt > writerStartedAt + PID_REUSE_TOLERANCE_MS;
+        if (ownerPid === process.pid)
+            return startedTooLate(HOST_STARTED_AT) ? 'gone' : 'self';
+        // A same-process reload owner may hold the task under another pid than the directory names; while it lives, it owns it.
+        if (record.reloadSurvival !== undefined && record.reloadSurvival.hostPid !== ownerPid && isAlive(record.reloadSurvival.hostPid))
+            return 'other';
+        if (!isAlive(ownerPid))
+            return 'gone';
+        const ageMs = await processAgeMs(this.platform, ownerPid);
+        if (ageMs !== undefined && startedTooLate(this.now() - ageMs))
+            return 'gone';
+        return 'other';
+    }
+    /** Settle a running task whose process is gone: from its exit-status file when it wrote one, else as interrupted. */
+    async settleGoneTask(task, rebooted, ownerPid) {
+        const exitCode = await readExitStatus(task);
+        task.survivedFrom = undefined;
+        task.endTime = (await endedAt(task)) ?? this.now();
+        applyExitStatus(task, exitCode, rebooted
+            ? 'Interrupted: the machine restarted before it finished'
+            : `Interrupted: the process that ran it${ownerPid === undefined ? '' : ` (pid ${String(ownerPid)})`} stopped before it finished`);
+        try {
+            await this.writeMetadata(task);
+        }
+        catch {
+            /* the settled task is still reported; the record is rewritten when it is next written */
+        }
+        return task;
+    }
+    /**
+     * Tasks settled after their owner was gone: published, and announced in one notice that starts no turn.
+     * One notice per task, each able to wake the agent, would turn a restart into a burst of unattended turns.
+     */
+    async deliverLateTerminals(tasks) {
+        if (tasks.length === 0)
+            return;
+        this.onChange();
+        for (const task of tasks)
+            this.publishTerminal(task);
+        const due = tasks.filter((task) => task.notifyOnCompletion && !task.notified);
+        if (due.length === 0 || this.shuttingDown)
+            return;
+        for (const task of due)
+            task.notified = true;
+        try {
+            this.sendCompletionNotification({
+                customType: 'background-task-notification',
+                content: lateTerminalNotice(due),
+                display: true,
+                // The first task's fields stay at the top for readers of single notices; `tasks` holds every task it announces.
+                details: due.length === 1 ? snapshot(due[0]) : { ...snapshot(due[0]), tasks: due.map(snapshot) },
+            }, { deliverAs: 'followUp', triggerTurn: false });
+        }
+        catch (error) {
+            for (const task of due)
+                task.notified = false;
+            this.logger.error(`[background-tasks] late notice failed: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+        }
+        await Promise.all(due.map((task) => this.writeMetadata(task).catch(() => undefined)));
+    }
+    /** Watch an adopted task until its process exits, then settle it from its exit-status file. */
+    watchSurvivor(task) {
+        const survived = task.survivedFrom;
+        if (survived === undefined)
+            return;
+        const timer = setInterval(() => {
+            if (task.status !== 'running' || task.survivorSettling === true) {
+                clearInterval(timer);
+                return;
+            }
+            if (isAlive(survived.childPid))
+                return;
+            clearInterval(timer);
+            void this.settleSurvivorExit(task);
+        }, SURVIVOR_WATCH_MS);
+        timer.unref?.();
+        task.survivorWatch = timer;
+    }
+    async settleSurvivorExit(task) {
+        if (task.status !== 'running' || task.survivorSettling === true)
+            return;
+        task.survivorSettling = true;
+        if (task.timeoutHandle !== undefined)
+            clearTimeout(task.timeoutHandle);
+        task.timeoutHandle = undefined;
+        const exitCode = await readExitStatus(task);
+        task.endTime = this.now();
+        applyExitStatus(task, exitCode, 'Interrupted: it ended after a restart without recording its result');
+        try {
+            await this.writeMetadata(task);
+        }
+        catch {
+            /* reported anyway */
+        }
+        this.pruneOldTasks();
+        if (task.notified) {
+            this.onChange();
+            this.publishTerminal(task);
+            return;
+        }
+        await this.deliverLateTerminals([task]);
+    }
+    /** Stop an adopted survivor: signal its group and settle by polling. Clears the exit watcher (watchSurvivor) first and marks survivorSettling, so settleSurvivorExit cannot settle it a second time. */
+    async stopSurvivor(task, survived, kind, reason) {
+        const target = survived.processGroupId ?? survived.childPid;
+        if (task.survivorSettling === true) {
+            await this.waitForEnd(task, this.stopWaitMs);
+            return task;
+        }
+        task.survivorSettling = true;
+        if (task.survivorWatch !== undefined)
+            clearInterval(task.survivorWatch);
+        task.survivorWatch = undefined;
+        if (task.timeoutHandle !== undefined)
+            clearTimeout(task.timeoutHandle);
+        task.timeoutHandle = undefined;
+        task.killKind = kind;
+        if (reason)
+            task.error = reason;
+        signalGroup(this.platform, target);
+        task.signal = 'SIGTERM';
+        if (await this.awaitSurvivorExit(survived.childPid, this.stopWaitMs)) {
+            signalGroup(this.platform, target, 'SIGKILL');
+            task.signal = 'SIGKILL';
+            await this.awaitSurvivorExit(survived.childPid, SURVIVOR_KILL_SETTLE_MS);
+        }
+        // Mirror the ordinary terminal path: settle the task, then let the host hear it once.
+        const gone = !isAlive(survived.childPid);
+        task.status = kind === 'user' || kind === 'shutdown' ? 'killed' : 'failed';
+        task.endTime = this.now();
+        task.exitCode = null;
+        if (kind === 'shutdown')
+            task.endReason = 'interrupted';
+        if (!gone)
+            task.error ??= `Did not exit after SIGKILL (pid ${String(survived.childPid)})`;
+        else if (kind === 'user' || kind === 'shutdown')
+            task.error ??= 'Stopped after the process that started it was gone';
+        else
+            task.error ??= `Ended by ${kind} after the process that started it was gone`;
+        // Nothing in this process will deliver its notification; a shutdown leaves it to the next takeover, any other stop claims it.
+        if (kind !== 'shutdown')
+            task.notified = true;
+        await this.writeMetadata(task);
+        this.onChange();
+        this.publishTerminal(task);
+        this.pruneOldTasks();
+        if (!gone)
+            throw new Error(`Task ${task.id} (pid ${String(survived.childPid)}) did not exit after SIGKILL`);
+        return task;
+    }
+    /** A survivor keeps the deadline it was started with; no spawner timer is left to fire it. */
+    armSurvivorTimeout(task) {
+        const seconds = task.timeoutSeconds;
+        if (seconds === undefined)
+            return;
+        const dueMs = task.startTime + seconds * 1000 - this.now();
+        task.timeoutHandle = setTimeout(() => {
+            if (task.status !== 'running')
+                return;
+            task.error = `Timed out after ${String(seconds)}s`;
+            void this.stopTask(task, 'timeout').catch(() => undefined);
+        }, Math.max(dueMs, 1));
+        // An adopted deadline must not keep a short-lived host or a test alive on its own.
+        task.timeoutHandle.unref?.();
+    }
+    /** Poll until the process is gone, answering whether it went within `timeoutMs`. */
+    async awaitSurvivorExit(pid, timeoutMs) {
+        const deadline = this.now() + timeoutMs;
+        while (isAlive(pid) && this.now() < deadline)
+            await delay(SURVIVOR_POLL_MS);
+        return isAlive(pid);
+    }
     async stopTask(task, kind, reason) {
         if (task.status !== 'running') {
             throw new Error(`Task ${task.id} is ${task.status}, not running`);
         }
+        if (task.survivedFrom !== undefined)
+            return this.stopSurvivor(task, task.survivedFrom, kind, reason);
         if (task.reloadExecution !== undefined) {
             return task.reloadExecution.requestStop(kind, reason);
         }
@@ -3188,7 +3567,7 @@ export class BackgroundTaskRegistry {
         if (!task.notifyOnCompletion || task.notified || this.shuttingDown)
             return;
         task.notified = true;
-        const exit = task.exitCode === undefined ? '' : `\n  <exit-code>${String(task.exitCode)}</exit-code>`;
+        const exit = task.exitCode === undefined || task.exitCode === null ? '' : `\n  <exit-code>${String(task.exitCode)}</exit-code>`;
         const error = task.error ? `\n  <error>${escapeXml(task.error)}</error>` : '';
         const taskName = taskDisplayName(task);
         const guidance = task.fusion === undefined
@@ -3231,6 +3610,9 @@ export class BackgroundTaskRegistry {
             clearTimeout(task.timeoutHandle);
         if (this.platform === 'win32')
             this.clearKillEscalationTimer(task);
+        // Stopped because its pi process shut down (a PI WEB daemon restart, a reload, quit), not by anyone's choice.
+        if (task.killKind === 'shutdown')
+            task.endReason = 'interrupted';
         let finalStatus = status;
         let finalError = error;
         const posixForceFailure = await this.awaitPosixProcessGroupBeforeTerminal(task);
@@ -3327,5 +3709,234 @@ export class BackgroundTaskRegistry {
             this.tasks.delete(task.id);
         }
     }
+}
+function isAlive(pid) {
+    if (!Number.isSafeInteger(pid) || pid <= 0)
+        return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    }
+    catch (error) {
+        return error.code === 'EPERM';
+    }
+}
+/** The kernel boot id (Linux), read once: a record from another boot cannot be owned by a live process. */
+let cachedBootId;
+function readBootId() {
+    if (cachedBootId === undefined) {
+        try {
+            cachedBootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
+        }
+        catch {
+            cachedBootId = null;
+        }
+    }
+    return cachedBootId ?? undefined;
+}
+/**
+ * The prelude that makes an ordinary POSIX shell task write its own exit status, so a process that adopts
+ * it after a restart learns how it ended. A signal that the shell can trap (HUP, INT, TERM: what a restart
+ * or a stopping service manager sends) is recorded by name, so the task still ends as stopped by that signal
+ * rather than as an ordinary exit 128+n; the shell exits 128+n as it would have.
+ */
+function exitStatusPrelude(exitCodeAbsPath) {
+    return [
+        '__pi_bg_signal=',
+        `__pi_bg_exit_status() { __pi_bg_code=$?; printf '%s' "\${__pi_bg_signal:-$__pi_bg_code}" > ${shellQuote(exitCodeAbsPath)}; }`,
+        'trap __pi_bg_exit_status EXIT',
+        "trap '__pi_bg_signal=SIGHUP; exit 129' HUP",
+        "trap '__pi_bg_signal=SIGINT; exit 130' INT",
+        "trap '__pi_bg_signal=SIGTERM; exit 143' TERM",
+        '',
+    ].join('\n');
+}
+const TRAPPED_SIGNALS = new Set(['SIGHUP', 'SIGINT', 'SIGTERM']);
+function isTrappedSignal(text) {
+    return TRAPPED_SIGNALS.has(text);
+}
+function parseExitStatus(raw) {
+    const text = raw.trim();
+    if (isTrappedSignal(text))
+        return { signal: text };
+    if (!/^\d{1,3}$/u.test(text))
+        return undefined;
+    const value = Number(text);
+    return value <= 255 ? { code: value } : undefined;
+}
+/** The exit status a task wrote itself, or `undefined` when it wrote none (or a truncated, unreadable one). */
+async function readExitStatus(task) {
+    if (task.exitCodePath === undefined)
+        return undefined;
+    try {
+        return parseExitStatus(await readFile(join(task.cwd, task.exitCodePath), 'utf8'));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** The signal a live task's own trap recorded, for a close that reports only the shell's 128+n exit. */
+function trappedSignalOf(task) {
+    if (task.exitCodePath === undefined)
+        return undefined;
+    try {
+        const status = parseExitStatus(readFileSync(join(task.cwd, task.exitCodePath), 'utf8'));
+        return status !== undefined && 'signal' in status ? status.signal : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * Settle a task from the exit status it wrote: an exit code is its result; a signal, or no status at all,
+ * means something stopped it from outside, so it ends interrupted (`interruptedError` says what is known).
+ */
+function applyExitStatus(task, status, interruptedError) {
+    task.finalized = true;
+    if (status !== undefined && 'code' in status) {
+        task.signal = null;
+        task.exitCode = status.code;
+        task.status = status.code === 0 ? 'completed' : 'failed';
+        if (status.code !== 0)
+            task.error = `Exited with code ${String(status.code)}`;
+        return;
+    }
+    task.signal = status?.signal ?? null;
+    task.exitCode = null;
+    task.status = 'failed';
+    task.endReason = 'interrupted';
+    task.error = status === undefined ? interruptedError : interruptedBySignal(status.signal);
+}
+/** Record which process started a task, so a later process can tell its owner gone from alive, whatever kind of task it is. */
+function stampHostIdentity(task) {
+    const bootId = readBootId();
+    if (bootId !== undefined)
+        task.hostBootId = bootId;
+    task.hostStartedAt = HOST_STARTED_AT;
+}
+function interruptedBySignal(signal) {
+    return `Interrupted: stopped by ${signal} (a restart, or the system stopped it)`;
+}
+async function mtimeOf(path) {
+    try {
+        return (await stat(path)).mtimeMs;
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * When a gone task stopped (epoch ms): its exit-status file is written as its shell exits, so it says
+ * exactly; without one, its last output is the nearest a record can say (a quiet task's output file is
+ * as old as its start, so this end is a floor).
+ */
+async function endedAt(task) {
+    const exitWritten = task.exitCodePath === undefined ? undefined : await mtimeOf(join(task.cwd, task.exitCodePath));
+    return exitWritten ?? (await mtimeOf(task.outputAbsPath));
+}
+/** A record written by a version that records its identity; older ones predate takeover notices. */
+function writtenWithIdentity(record) {
+    return record.hostStartedAt !== undefined || record.hostBootId !== undefined || record.exitCodePath !== undefined;
+}
+/** One notice for every task a restart settled or left to finish, so the agent hears it once and is not woken. */
+function lateTerminalNotice(tasks) {
+    const lines = tasks.map((task) => {
+        const exit = task.exitCode === undefined || task.exitCode === null ? '' : `\n  <exit-code>${String(task.exitCode)}</exit-code>`;
+        const error = task.error ? `\n  <error>${escapeXml(task.error)}</error>` : '';
+        return [
+            '<background-task-notification>',
+            `  <task-id>${task.id}</task-id>`,
+            `  <task-name>${escapeXml(taskDisplayName(task))}</task-name>`,
+            `  <status>${task.endReason === 'interrupted' ? 'interrupted' : task.status}</status>${exit}${error}`,
+            `  <output-file>${escapeXml(task.outputPath)}</output-file>`,
+            '  <guidance>Settled after the process that ran it was gone (a restart). Terminal state and output metadata are durable; use bg_logs only if output is needed.</guidance>',
+            '</background-task-notification>',
+        ].join('\n');
+    });
+    return lines.join('\n');
+}
+/** An ordinary shell task: the only kind adopted on liveness alone where the process age cannot be checked (win32), since nothing else of it lives in this process. */
+function isOrdinaryShellRecord(record) {
+    return !record.isAgent && record.delegate === undefined && record.fusion === undefined && record.attestationPath === undefined;
+}
+/** When this process started (epoch ms), recorded with every task so a later process can tell it from a reused pid. */
+const HOST_STARTED_AT = Math.round(Date.now() - process.uptime() * 1000);
+function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+/**
+ * Elapsed milliseconds of a live pid, or `undefined` when the platform cannot answer.
+ *
+ * Liveness alone cannot tell an adopted id from a reused pid, so the record's own launch time is checked
+ * against this. `ps` is asked rather than `/proc` because macOS has no `/proc`.
+ */
+async function processAgeMs(platform, pid) {
+    if (platform === 'win32')
+        return undefined;
+    const etime = await new Promise((resolve) => {
+        execFile('ps', ['-p', String(pid), '-o', 'etime='], (error, stdout) => {
+            resolve(error === null ? stdout.trim() : undefined);
+        });
+    });
+    return etime === undefined ? undefined : parseEtimeMs(etime);
+}
+/** `[[dd-]hh:]mm:ss` as printed by `ps -o etime=`. */
+function parseEtimeMs(value) {
+    const parts = value.split('-');
+    if (parts.length > 2)
+        return undefined;
+    const days = parts.length === 2 ? Number(parts[0]) : 0;
+    const clock = (parts.length === 2 ? parts[1] : parts[0])?.split(':').map(Number) ?? [];
+    if (clock.length < 2 || clock.length > 3)
+        return undefined;
+    const [hours, minutes, seconds] = clock.length === 3 ? clock : [0, ...clock];
+    const total = ((days * 24 + hours) * 3600 + minutes * 60 + seconds) * 1000;
+    return Number.isFinite(total) ? total : undefined;
+}
+/** A whole group where POSIX has one; a reparented child answers its own pid on Windows. */
+function signalGroup(platform, pid, signal = 'SIGTERM') {
+    try {
+        process.kill(platform === 'win32' ? pid : -pid, signal);
+    }
+    catch {
+        try {
+            process.kill(pid, signal);
+        }
+        catch {
+            /* already gone */
+        }
+    }
+}
+/** `<session>-`, the prefix every run directory of this session shares; derived in exactly one place. */
+function runDirPrefix(ctx) {
+    return `${sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`)}-`;
+}
+/** The pid in a run directory name (`<session>-<pid>`), which is the process that started it. */
+function ownerPidOf(runDirectory) {
+    const pid = Number(/-(\d+)$/u.exec(runDirectory)?.[1]);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+/** A record as a task, with its paths restored for this process. */
+function taskFromSnapshot(snapshot, metadataAbsPath) {
+    const cwd = snapshot.cwd;
+    return {
+        ...snapshot,
+        name: snapshot.name ?? snapshot.id,
+        outputAbsPath: join(cwd, snapshot.outputPath),
+        metadataAbsPath,
+        terminalPublished: false,
+        terminalPublicationState: 'pending',
+        terminalPublishAttempts: 0,
+        waiters: [],
+        survivedFrom: snapshot.reloadSurvival === undefined
+            ? undefined
+            : {
+                hostPid: snapshot.reloadSurvival.hostPid,
+                childPid: snapshot.reloadSurvival.childPid,
+                ...(snapshot.reloadSurvival.posixProcessGroupId === undefined
+                    ? {}
+                    : { processGroupId: snapshot.reloadSurvival.posixProcessGroupId }),
+            },
+    };
 }
 //# sourceMappingURL=registry.js.map

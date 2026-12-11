@@ -1128,7 +1128,7 @@ export function createReloadableShellExecutionV1(options) {
                     'pi_bg_reload_handoff_expired: reload shell execution was not claimed before its handoff deadline',
             };
         }
-        if ((code ?? 0) === 0)
+        if (code === 0)
             return { status: 'completed' };
         return {
             status: 'failed',
@@ -1167,6 +1167,8 @@ export function createReloadableShellExecutionV1(options) {
             task.exitCode = code;
             task.signal = signal;
             task.endTime = now();
+            if (stopKind === 'shutdown')
+                task.endReason = 'interrupted';
             if (result.error !== undefined)
                 task.error = result.error;
             try {
