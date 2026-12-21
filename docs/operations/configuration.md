@@ -42,6 +42,12 @@ Normal Pi TUI, RPC, print, and JSON modes provide lifecycle bindings that initia
 
 Bare `createAgentSession()` without `bindExtensions()` leaves ambient attribution, `/claude-cache`, its lifecycle hooks/owner claim, and session-start context services uninitialized. This remains a host API blocker pending a guaranteed post-bind/reload callback or owner-token provider registration; the package does not use a private fallback. It also means an opted shell cannot be claimed after an empty/mode-only SDK reload unless the embedder explicitly binds again. Direct `AgentSession.dispose()` invalidates without `session_shutdown`; extension-bearing SDK hosts must use `AgentSessionRuntime.dispose()` or another awaited host shutdown path. The generated availability tables describe this initialized-host contract and are not a pre-bind availability guarantee.
 
+## Pi Web idle session liveness
+
+Pi Web's automatic idle eviction closes an idle session after 10 minutes by default. While the current session has a running background task, this package registers a `pi-background-tasks` provider with Pi Web's `@agegr/pi-web/session-liveness/v1` global registry using the session id and optional session file from `session_start`. Running ordinary shell, delegate, Fusion, attested, and managed tasks keep the session alive; once every task reaches `completed`, `failed`, or `killed`, `isActive()` returns false and normal idle eviction resumes.
+
+`PI_WEB_IDLE_TIMEOUT_MS=0` is no longer required as a workaround for long-running background tasks. Keep Pi Web's default timeout unless you need a different policy for other reasons. The provider is released on session shutdown, replacement, and reload; a fresh reload activation registers again for surviving opted tasks. Explicit shutdown and Stop still terminate tasks. Hosts without Pi Web, or with an incompatible registry version/structure, safely keep the pre-existing behavior because registration degrades to a no-op. The package does not depend on the Pi Web package.
+
 ## Opt-in reload survival
 
 Reload survival is a per-launch field/flag, not a global environment setting:

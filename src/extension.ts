@@ -58,6 +58,11 @@ import type { BackgroundTaskForUi, TaskManagerResult } from './ui/background-tas
 import { dockShortcutFooterHint, parseBackgroundTasksConfig } from './core/config.js';
 import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.js';
 import { requestOutputViewer } from './core/output-viewer.js';
+import {
+  hasActiveBackgroundTask,
+  registerPiWebSessionLiveness,
+  type PiWebSessionLivenessLease,
+} from './core/session-liveness.js';
 
 /**
  * Project-local Pi background task manager.
@@ -237,6 +242,8 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
   let activationLease: ReloadShellActivationLeaseV1 | undefined;
   let activationIdentity: ReloadShellIdentityV1 | undefined;
   let pendingActivationClaim: ReloadShellActivationClaimV1 | undefined;
+  let sessionLivenessLease: PiWebSessionLivenessLease | undefined;
+  let sessionLivenessSessionId: string | undefined;
   let dockOpen = false;
   let statusInterval: NodeJS.Timeout | undefined;
   let disposed = false;
@@ -293,7 +300,60 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     readResult: (task) => hostResultLoader.run((runtime) => runtime.readHostTaskResult(task)),
   });
 
+  const releaseSessionLiveness = (): void => {
+    const lease = sessionLivenessLease;
+    sessionLivenessLease = undefined;
+    sessionLivenessSessionId = undefined;
+    if (lease === undefined) return;
+    try {
+      lease.release();
+    } catch (error) {
+      console.error(
+        `[background-tasks] pi-web session liveness release failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+
+  const ensureSessionLiveness = (
+    ctx: ExtensionContext,
+    sessionId: string | undefined,
+  ): void => {
+    try {
+      const resolvedSessionId =
+        typeof sessionId === 'string' ? sessionId : ctx.sessionManager.getSessionId();
+      if (typeof resolvedSessionId !== 'string' || resolvedSessionId.trim().length === 0) return;
+      if (sessionLivenessSessionId === resolvedSessionId) return;
+      releaseSessionLiveness();
+      sessionLivenessSessionId = resolvedSessionId;
+      let sessionFile: unknown;
+      try {
+        const getSessionFile = ctx.sessionManager.getSessionFile;
+        if (typeof getSessionFile === 'function') {
+          sessionFile = getSessionFile.call(ctx.sessionManager);
+        }
+      } catch {
+        sessionFile = undefined;
+      }
+      const lease = registerPiWebSessionLiveness({
+        sessionId: resolvedSessionId,
+        sessionFile,
+        isActive: () => {
+          if (disposed) return false;
+          if (currentRegistryCtx?.sessionId !== resolvedSessionId) return false;
+          return hasActiveBackgroundTask(registry.allTasks());
+        },
+      });
+      if (lease !== undefined) sessionLivenessLease = lease;
+    } catch (error) {
+      // Liveness bookkeeping must never fail Pi session startup.
+      console.error(
+        `[background-tasks] pi-web session liveness registration failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+
   const beginSessionShutdown = (reason: string): void => {
+    releaseSessionLiveness();
     let handoffError: unknown;
     if (!disposed) {
       disposed = true;
@@ -380,6 +440,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
       currentCtx = ctx;
       currentRegistryCtx = nextRegistryCtx;
       hostService.markReady();
+      ensureSessionLiveness(ctx, nextRegistryCtx.sessionId);
       return;
     }
     const activationNonce = randomBytes(16).toString('hex');
@@ -412,6 +473,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
       currentCtx = ctx;
       currentRegistryCtx = nextRegistryCtx;
       hostService.markReady();
+      ensureSessionLiveness(ctx, nextRegistryCtx.sessionId);
     } catch (error) {
       registry.abortReloadActivation(claim);
       if (pendingActivationClaim === claim) pendingActivationClaim = undefined;

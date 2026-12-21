@@ -12,6 +12,7 @@ import { installBackgroundTaskHostApi, } from './core/host-api.js';
 import { dockShortcutFooterHint, parseBackgroundTasksConfig } from './core/config.js';
 import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.js';
 import { requestOutputViewer } from './core/output-viewer.js';
+import { hasActiveBackgroundTask, registerPiWebSessionLiveness, } from './core/session-liveness.js';
 /**
  * Project-local Pi background task manager.
  *
@@ -117,6 +118,8 @@ export default async function backgroundTasksExtension(pi) {
     let activationLease;
     let activationIdentity;
     let pendingActivationClaim;
+    let sessionLivenessLease;
+    let sessionLivenessSessionId;
     let dockOpen = false;
     let statusInterval;
     let disposed = false;
@@ -165,7 +168,59 @@ export default async function backgroundTasksExtension(pi) {
         },
         readResult: (task) => hostResultLoader.run((runtime) => runtime.readHostTaskResult(task)),
     });
+    const releaseSessionLiveness = () => {
+        const lease = sessionLivenessLease;
+        sessionLivenessLease = undefined;
+        sessionLivenessSessionId = undefined;
+        if (lease === undefined)
+            return;
+        try {
+            lease.release();
+        }
+        catch (error) {
+            console.error(`[background-tasks] pi-web session liveness release failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
+    const ensureSessionLiveness = (ctx, sessionId) => {
+        try {
+            const resolvedSessionId = typeof sessionId === 'string' ? sessionId : ctx.sessionManager.getSessionId();
+            if (typeof resolvedSessionId !== 'string' || resolvedSessionId.trim().length === 0)
+                return;
+            if (sessionLivenessSessionId === resolvedSessionId)
+                return;
+            releaseSessionLiveness();
+            sessionLivenessSessionId = resolvedSessionId;
+            let sessionFile;
+            try {
+                const getSessionFile = ctx.sessionManager.getSessionFile;
+                if (typeof getSessionFile === 'function') {
+                    sessionFile = getSessionFile.call(ctx.sessionManager);
+                }
+            }
+            catch {
+                sessionFile = undefined;
+            }
+            const lease = registerPiWebSessionLiveness({
+                sessionId: resolvedSessionId,
+                sessionFile,
+                isActive: () => {
+                    if (disposed)
+                        return false;
+                    if (currentRegistryCtx?.sessionId !== resolvedSessionId)
+                        return false;
+                    return hasActiveBackgroundTask(registry.allTasks());
+                },
+            });
+            if (lease !== undefined)
+                sessionLivenessLease = lease;
+        }
+        catch (error) {
+            // Liveness bookkeeping must never fail Pi session startup.
+            console.error(`[background-tasks] pi-web session liveness registration failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
     const beginSessionShutdown = (reason) => {
+        releaseSessionLiveness();
         let handoffError;
         if (!disposed) {
             disposed = true;
@@ -241,6 +296,7 @@ export default async function backgroundTasksExtension(pi) {
             currentCtx = ctx;
             currentRegistryCtx = nextRegistryCtx;
             hostService.markReady();
+            ensureSessionLiveness(ctx, nextRegistryCtx.sessionId);
             return;
         }
         const activationNonce = randomBytes(16).toString('hex');
@@ -267,6 +323,7 @@ export default async function backgroundTasksExtension(pi) {
             currentCtx = ctx;
             currentRegistryCtx = nextRegistryCtx;
             hostService.markReady();
+            ensureSessionLiveness(ctx, nextRegistryCtx.sessionId);
         }
         catch (error) {
             registry.abortReloadActivation(claim);
