@@ -202,6 +202,7 @@ export interface TaskManagerOptions {
   stopAllRunning: () => Promise<StopAllResult>;
   rerunTask: (task: BgTask) => Promise<BgTask>;
   showOutputPath: (task: BgTask) => void;
+  openOutput?: (taskId: string) => void;
   markSeen: (taskId: string) => void;
   markFinishedSeen: (taskIds: string[]) => void;
   isSeen: (taskId: string) => boolean;
@@ -270,6 +271,12 @@ export class BackgroundTasksManager implements Component {
       data === 'X'
     ) {
       this.close();
+      return;
+    }
+
+    if (data === 'o' && this.options.openOutput) {
+      const task = this.mode === 'detail' ? this.detailTask() : this.currentTasks()[this.selectedIndex];
+      if (task) this.options.openOutput(task.id);
       return;
     }
 
@@ -684,7 +691,7 @@ export class BackgroundTasksManager implements Component {
       'bg tasks focused',
       subtitle,
       body,
-      ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`,
+      ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · ${this.options.openOutput ? 'o open · ' : ''}k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`,
       width,
     );
   }
@@ -733,7 +740,7 @@ export class BackgroundTasksManager implements Component {
     body.push(...this.renderOutputBox(width - 4));
     if (this.actionMessage) body.push(this.theme.fg('warning', ` ${this.actionMessage}`));
     const subtitle = `${task.id} · ${task.status === 'running' ? 'live tail refreshes every second' : 'final output'}`;
-    const footer = ` ${this.theme.fg('dim', '↑/↓ scroll · ← list · r refresh · k stop · R rerun · c path · x close')}`;
+    const footer = ` ${this.theme.fg('dim', `↑/↓ scroll · ← list · ${this.options.openOutput ? 'o open · ' : ''}r refresh · k stop · R rerun · c path · x close`)}`;
     return this.frame(`bg: ${truncateChars(name, 64)}`, subtitle, body, footer, width);
   }
 

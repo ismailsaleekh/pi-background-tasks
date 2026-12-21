@@ -176,6 +176,27 @@ function assertWidth(lines: string[], width: number) {
 }
 
 void describe('BackgroundTasksManager component', () => {
+  void it('opens the selected output from list and detail only with a viewer', () => {
+    const opened: string[] = [];
+    const tasks = [task({ id: 'b11111111' }), task({ id: 'b22222222' })];
+    const plain = manager({}, tasks);
+    const dock = manager({ openOutput: (id) => { opened.push(id); } }, tasks);
+    try {
+      plain.instance.handleInput('o');
+      assert.doesNotMatch(plain.instance.render(118).join(''), /o open/);
+      assert.match(dock.instance.render(118).join(''), /o open/);
+      dock.instance.handleInput('\x1b[B');
+      dock.instance.handleInput('o');
+      dock.instance.handleInput('\r');
+      dock.instance.handleInput('o');
+      assert.deepEqual(opened, ['b22222222', 'b22222222']);
+      assert.equal(dock.closed, false);
+    } finally {
+      plain.instance.dispose();
+      dock.instance.dispose();
+    }
+  });
+
   void it('passes the selected survival flag to dock rerun and accepts a new id/nonce', async () => {
     const original = task({
       id: 'bsurvive1',

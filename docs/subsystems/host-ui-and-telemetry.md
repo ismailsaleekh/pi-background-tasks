@@ -55,6 +55,8 @@ A finished badge is cleared when that task's detail view is opened, or when `/bg
 
 The list view supports selection, paging, stop, confirmed stop-all, history toggle, rerun, output path, and close. Rerun is shell-task-only: typed delegate and Fusion tasks fail with guidance to relaunch through their owning tool rather than executing their display command as a shell command. Rerunning an opted survivor preserves `surviveReload:true`, but it is a new execution with a new id/nonce and the current activation's shell policy, timeout, and output cap. The detail view shows task identity, status, runtime, output path, description, task-owned model/context/tokens/tools when reported, command, error, and an output tail.
 
+When the dock opens, it emits `pi-background-tasks:output-viewer:v1` on Pi's EventBus with `{ register(viewer: (taskId: string) => void): void }`. The first viewer registered synchronously handles `o` in both the list and detail views. Without a viewer the dock does not advertise or handle `o`. The viewer receives only the selected task ID, not a command or mutable registry entry. Resolve the ID through the host API and handle errors in the viewer. Opening output does not stop the task or close the dock.
+
 Detail output semantics:
 
 - reads a UI-only tail buffer of 128 KiB;

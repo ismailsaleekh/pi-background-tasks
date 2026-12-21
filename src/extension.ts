@@ -581,7 +581,15 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     try {
       await ctx.ui.custom<TaskManagerResult>(
         (tui, theme, _keybindings, done) => {
+          // Resolve once per dock. Only the first synchronous viewer receives the selected id.
+          let openOutput: ((taskId: string) => void) | undefined;
+          pi.events.emit('pi-background-tasks:output-viewer:v1', {
+            register(viewer: (taskId: string) => void) {
+              if (typeof viewer === 'function') openOutput ??= viewer;
+            },
+          });
           const managerOptions = {
+            ...(openOutput ? { openOutput } : {}),
             getTasks: () => registry.allTasks(),
             stopTask: async (task: BackgroundTaskForUi) => {
               await registry.stopTask(registry.resolveTask(task.id), 'user');

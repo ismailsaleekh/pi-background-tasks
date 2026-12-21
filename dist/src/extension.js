@@ -407,7 +407,16 @@ export default async function backgroundTasksExtension(pi) {
         updateUi(ctx);
         try {
             await ctx.ui.custom((tui, theme, _keybindings, done) => {
+                // Resolve once per dock. Only the first synchronous viewer receives the selected id.
+                let openOutput;
+                pi.events.emit('pi-background-tasks:output-viewer:v1', {
+                    register(viewer) {
+                        if (typeof viewer === 'function')
+                            openOutput ??= viewer;
+                    },
+                });
                 const managerOptions = {
+                    ...(openOutput ? { openOutput } : {}),
                     getTasks: () => registry.allTasks(),
                     stopTask: async (task) => {
                         await registry.stopTask(registry.resolveTask(task.id), 'user');
