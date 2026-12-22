@@ -612,7 +612,12 @@ function tableToMarkdown(tableHtml) {
     for (const row of rows)
         if (row.length > columnCount)
             columnCount = row.length;
-    const normalizedRows = rows.map((row) => [...row, ...Array.from({ length: columnCount - row.length }, () => '')]);
+    const normalizedRows = rows.map((row) => {
+        const normalized = row.slice();
+        for (let i = row.length; i < columnCount; i += 1)
+            normalized.push('');
+        return normalized;
+    });
     const header = normalizedRows[0] ?? [];
     const separator = Array.from({ length: columnCount }, () => '---');
     const bodyRows = normalizedRows.slice(1);

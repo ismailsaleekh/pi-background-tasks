@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { formatSize } from '@earendil-works/pi-coding-agent';
-import { isJsonObject, parseJsonText, snapshot, ReloadSurvivalError, } from './common.js';
+import { isJsonObject, isSuccessfulExit, parseJsonText, snapshot, ReloadSurvivalError, } from './common.js';
 import { replaceFileDurable } from './durable-fs.js';
 import { runWindowsTaskkill, } from './windows-taskkill.js';
 export const RELOAD_SHELL_OWNER_PROTOCOL = 'pi-background-tasks.reload-shell-owner.v1';
@@ -1128,7 +1128,7 @@ export function createReloadableShellExecutionV1(options) {
                     'pi_bg_reload_handoff_expired: reload shell execution was not claimed before its handoff deadline',
             };
         }
-        if ((code ?? 0) === 0)
+        if (isSuccessfulExit(code, signal))
             return { status: 'completed' };
         return {
             status: 'failed',

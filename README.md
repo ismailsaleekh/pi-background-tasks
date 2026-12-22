@@ -27,7 +27,7 @@
 | Fact | Value |
 | --- | --- |
 | Package | `pi-background-tasks` |
-| Version | `2.6.10` |
+| Version | `2.8.0` |
 | Node engine | `>=22.19.0` |
 | Pi entrypoints | `./dist/extensions/anthropic-attribution.js`, `./dist/extensions/background-tasks.js` |
 | Package image | [logo.png](https://raw.githubusercontent.com/ismailsaleekh/pi-background-tasks/main/logo.png) |
@@ -36,14 +36,14 @@
 <!-- pi-docs:begin name="readme-public-surfaces" generator="scripts/docs/generate.mjs" -->
 | Surface kind | Configured variants | Available by default |
 | --- | --- | --- |
-| command | 11 | 11 |
+| command | 10 | 10 |
 | tool | 11 | 11 |
 | shortcut | 3 | 2 |
 | renderer | 2 | 2 |
-| eventbus | 2 | 2 |
+| eventbus | 3 | 3 |
 | workflow | 4 | 4 |
 
-Public commands: `/bg`, `/bg-clear`, `/bg-tasks`, `/bg-update`, `/claude-cache`, `/fusion`, `/fusion-models`, `/jobs`, `/kill`, `/logs`, `/tasks`.
+Public commands: `/bg`, `/bg-clear`, `/bg-tasks`, `/claude-cache`, `/fusion`, `/fusion-models`, `/jobs`, `/kill`, `/logs`, `/tasks`.
 
 Public tools: `bg_delegate`, `bg_kill`, `bg_logs`, `bg_result`, `bg_run`, `bg_run_pi_attested`, `bg_status`, `fusion_investigate`, `fusion_reason`, `fusion_research`, `fusion_validate`.
 
@@ -173,7 +173,16 @@ PI_BG_DOCK_SHORTCUT=ctrl+alt+b pi  # avoid a Shift+Down owner
 PI_BG_DOCK_SHORTCUT=off pi         # use /tasks or /bg-tasks
 ```
 
-Accepted values are exactly `shift+down` (default), `ctrl+alt+b`, and `off`. Invalid settings fail startup with `pi_bg_config_invalid`; they do not silently restore defaults. `/tasks`, `/bg-tasks`, and the separate `Ctrl+Alt+C` clear fallback remain available. These flags select functionality; they do not claim a cold-start performance improvement.
+Accepted values are exactly `shift+down` (default), `ctrl+alt+b`, and `off`.
+
+Keep the footer quiet when several extensions share it:
+
+```bash
+PI_BG_FOOTER_DISPLAY=running pi    # no finished-task counts
+PI_BG_FOOTER_DISPLAY=off pi        # no footer; notifications still arrive
+```
+
+The default is `all`. Invalid settings fail startup with `pi_bg_config_invalid`; they do not silently restore defaults. `/tasks`, `/bg-tasks`, and the separate `Ctrl+Alt+C` clear fallback remain available. These flags select functionality; they do not claim a cold-start performance improvement.
 
 Full contract: [Configuration](docs/operations/configuration.md) and [Shortcuts and dock](docs/reference/shortcuts-and-dock.md).
 
@@ -318,13 +327,13 @@ When tasks are running or unseen completions exist, the footer shows a compact `
 | `k` | Stop selected running task |
 | `R` | Rerun selected command |
 | `c` | Show copyable output path |
+| `o` | Open the output in an external viewer, when another extension provides one |
 | `x` / `Esc` / `q` | Close dock |
 
 Agent tasks launched through `pi -p ...` or `pi --mode json ...` and marked `isAgent:true` can show task-owned model/context/token/tool telemetry. Missing child telemetry is shown as unavailable, not synthesized as zero.
 
 <a id="commands"></a>
 <a id="footer-dock-ux"></a>
-<a id="update-available-notice"></a>
 <a id="llm-tools"></a>
 <a id="delegated-background-agents"></a>
 <a id="fusion-workflow"></a>
@@ -361,7 +370,7 @@ Other Pi extensions can control the same `BackgroundTaskRegistry` through Pi's `
 
 Operations are `capabilities`, `run`, `status`, `logs`, and `kill`. This is the integration point for orchestrators such as Autopilot that need non-blocking package-managed work with bounded logs and correlated terminal events. Consumers must deduplicate terminal frames by `task.id`: an EventBus listener failure can cause a retried publication.
 
-Native front ends that show a background-jobs panel can use the separate, optional [host interface EventBus API v1](docs/api/eventbus-host-v1.md) (`pi-background-tasks:host:request:v1`, `pi-background-tasks:host:response:v1`, `pi-background-tasks:host:changed:v1`). It adds leased, sequence-fenced, paginated list/detail, bounded UTF-8-safe log windows, exact-id stop/confirmed stop-all, shell-only rerun, read-only verified delegate/Fusion result views that never claim usage, shared seen state, and coalesced change frames over the same registry. It changes nothing in the v1 service, tools, commands, dock, notifications, or wake-up behavior, and does no change-publication work while no client is subscribed.
+Native front ends that show a background-jobs panel can use the separate, optional [host interface EventBus API v1](docs/api/eventbus-host-v1.md) (`pi-background-tasks:host:request:v1`, `pi-background-tasks:host:response:v1`, `pi-background-tasks:host:changed:v1`). It adds leased, sequence-fenced, paginated list/detail, bounded UTF-8-safe log windows, exact-id stop/confirmed stop-all, shell-only rerun, read-only verified delegate/Fusion result views that never claim usage, shared seen state, and coalesced change frames over the same registry. It changes nothing in the v1 service, tools, commands, dock, notifications, or wake-up behavior, and does no change-publication work while no client is subscribed. An extension can also register a [dock output viewer](docs/api/eventbus-host-v1.md#dock-output-viewer) (`pi-background-tasks:output-viewer:v1`) that opens the selected task's output from the dock.
 
 ## Documentation map
 

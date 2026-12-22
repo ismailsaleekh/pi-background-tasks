@@ -324,7 +324,14 @@ function literalValue(ts, root, rel, expr, cache, stack = []) {
     for (const span of e.templateSpans) out += String(literalValue(ts, root, rel, span.expression, cache, stack)) + span.literal.text;
     return out;
   }
-  if (ts.isArrayLiteralExpression(e)) return e.elements.map((x) => literalValue(ts, root, rel, x, cache, stack));
+  if (ts.isArrayLiteralExpression(e)) {
+    // `...runtimeX` spreads carry activation-dependent entries (for example the shell
+    // policy guidance); they are not static documentation and are omitted on purpose.
+    const elements = e.elements.filter(
+      (x) => !(ts.isSpreadElement(x) && ts.isIdentifier(x.expression) && /^runtime[A-Z]/u.test(x.expression.text)),
+    );
+    return elements.map((x) => literalValue(ts, root, rel, x, cache, stack));
+  }
   if (ts.isObjectLiteralExpression(e)) {
     const obj = {};
     for (const prop of e.properties) {
@@ -469,9 +476,9 @@ function assertImmutableVariantParser(ts, root, rel, cache) {
     }
     returnedKeys.push(property.name.text);
   }
-  if (JSON.stringify(returnedKeys) !== JSON.stringify(['features', 'dockShortcut'])) {
+  if (JSON.stringify(returnedKeys) !== JSON.stringify(['features', 'dockShortcut', 'footerDisplay'])) {
     throw new DocsGateError(
-      `${rel} variant parser must freeze exactly the features and dockShortcut bindings`,
+      `${rel} variant parser must freeze exactly the features, dockShortcut, and footerDisplay bindings`,
     );
   }
 
@@ -1071,6 +1078,18 @@ function collectRegistrationsInFunction(
       ) {
         return true;
       }
+    }
+    // Display-only: one top-level const may copy it, but it can never gate a registration.
+    if (
+      ts.isPropertyAccessExpression(directAccess) &&
+      directAccess.expression === node &&
+      directAccess.name.text === 'footerDisplay' &&
+      ts.isVariableDeclaration(directAccess.parent) &&
+      directAccess.parent.initializer === directAccess &&
+      (directAccess.parent.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      directAccess.parent.parent.parent.parent === fn.body
+    ) {
+      return true;
     }
     let current = node;
     while (current.parent && current.parent !== fn) {
@@ -2283,6 +2302,13 @@ function extractEventBus(ts, root, cache) {
   };
 }
 
+function extractOutputViewerEventBus(ts, root, cache) {
+  const rel = 'src/core/output-viewer.ts';
+  const channel = exportedConstants(ts, root, rel, cache).find((x) => x.name === 'OUTPUT_VIEWER_CHANNEL');
+  if (channel === undefined) throw new DocsGateError('output viewer extraction missing OUTPUT_VIEWER_CHANNEL');
+  return { id: 'output-viewer-v1', source: rel, channels: { request: channel.value } };
+}
+
 function extractHostEventBus(ts, root, cache) {
   const rel = 'src/core/host-protocol.ts';
   const constants = new Map(exportedConstants(ts, root, rel, cache).map((x) => [x.name, x]));
@@ -2453,10 +2479,12 @@ export function buildCodeFacts(options = {}) {
   }));
   const eventBus = extractEventBus(ts, root, cache);
   const hostEventBus = extractHostEventBus(ts, root, cache);
+  const outputViewer = extractOutputViewerEventBus(ts, root, cache);
   const workflows = extractFusionWorkflows(ts, root, cache);
   const synthetic = [
     { kind: 'eventbus', name: eventBus.id, id: `eventbus:${eventBus.id}`, source: eventBus.source, channels: eventBus.channels, operations: eventBus.operations, availability: ALWAYS_AVAILABLE, default_available: true },
     { kind: 'eventbus', name: hostEventBus.id, id: `eventbus:${hostEventBus.id}`, source: hostEventBus.source, channels: hostEventBus.channels, operations: hostEventBus.operations, availability: ALWAYS_AVAILABLE, default_available: true },
+    { kind: 'eventbus', name: outputViewer.id, id: `eventbus:${outputViewer.id}`, source: outputViewer.source, channels: outputViewer.channels, operations: [], availability: ALWAYS_AVAILABLE, default_available: true },
     ...workflows.map((workflow) => ({ kind: 'workflow', name: workflow.id, id: `workflow:${workflow.id}`, source: workflow.source, toolName: workflow.toolName, contextKind: workflow.contextKind, availability: 'feature:fusion', default_available: isDefaultAvailability('feature:fusion', configurationVariants) })),
   ];
   const allSurfaces = uniqueRegistrations([...registrations, ...synthetic]);
@@ -3310,7 +3338,6 @@ function applyGeneratedRegionsToDoc(doc, codeFacts, coverage, docsModel, attesta
       const byDoc = {
         'docs/commands/bg.md': ['bg'],
         'docs/commands/bg-clear.md': ['bg-clear'],
-        'docs/commands/bg-update.md': ['bg-update'],
         'docs/commands/claude-cache.md': ['claude-cache'],
         'docs/commands/fusion.md': ['fusion'],
         'docs/commands/fusion-models.md': ['fusion-models'],

@@ -7,9 +7,11 @@ import { Theme, type ThemeColor } from '@earendil-works/pi-coding-agent';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import {
   BackgroundTasksManager,
+  TASK_DOCK_OVERLAY_OPTIONS,
   type BackgroundTaskForUi,
 } from '../../src/ui/background-tasks-manager.js';
 import { stripAnsi } from '../helpers/normalize.js';
+import { overlayScreen } from '../helpers/tui-screen.js';
 
 const themeColors: readonly ThemeColor[] = [
   'accent',
@@ -98,9 +100,11 @@ function task(overrides: Partial<BackgroundTaskForUi> = {}): BackgroundTaskForUi
 function manager(
   options: Partial<ConstructorParameters<typeof BackgroundTasksManager>[3]> = {},
   tasks: BackgroundTaskForUi[] = [task()],
+  activeTheme = theme,
 ) {
   let closed = false;
   let renders = 0;
+  const terminal = { rows: 60 };
   const stopped: string[] = [];
   const paths: string[] = [];
   const seen = new Set<string>();
@@ -109,8 +113,9 @@ function manager(
       requestRender: () => {
         renders++;
       },
+      terminal,
     },
-    theme,
+    activeTheme,
     () => {
       closed = true;
     },
@@ -159,6 +164,7 @@ function manager(
   );
   return {
     instance,
+    terminal,
     get closed() {
       return closed;
     },
@@ -175,7 +181,241 @@ function assertWidth(lines: string[], width: number) {
   for (const line of lines) assert.ok(visibleWidth(stripAnsi(line)) <= width, line);
 }
 
+/** What the user sees: an unbroken panel that ends with its key hints and bottom border. */
+function assertPanelOnScreen(h: ReturnType<typeof manager>, rows: number, label: string) {
+  h.terminal.rows = rows;
+  const panel = overlayScreen({ rows, columns: 140 }, h.instance, TASK_DOCK_OVERLAY_OPTIONS).filter(
+    (line) => line.trim() !== '',
+  );
+  assert.match(panel.at(0) ?? '', /╭─+╮/u, label);
+  assert.match(panel.at(-2) ?? '', /x close/u, label);
+  assert.match(panel.at(-1) ?? '', /╰─+╯/u, label);
+  for (const line of panel) assert.match(line, /^ *[╭│╰]/u, label);
+  assert.ok(panel.length <= Math.floor(rows * 0.9), label);
+}
+
 void describe('BackgroundTasksManager component', () => {
+  void it('opens the selected output from list and detail only with a viewer', () => {
+    const opened: string[] = [];
+    const startTime = Date.now();
+    const tasks = [
+      task({ id: 'b11111111', startTime: startTime + 1000 }),
+      task({ id: 'b22222222', startTime }),
+    ];
+    const plain = manager({}, tasks);
+    const dock = manager(
+      {
+        openOutput: (id) => {
+          opened.push(id);
+        },
+      },
+      tasks,
+    );
+    try {
+      plain.instance.handleInput('o');
+      assert.doesNotMatch(plain.instance.render(118).join(''), /o open/);
+      assert.match(dock.instance.render(118).join(''), /o open/);
+      dock.instance.handleInput('\x1b[B');
+      dock.instance.handleInput('o');
+      dock.instance.handleInput('\r');
+      dock.instance.handleInput('o');
+      assert.deepEqual(opened, ['b22222222', 'b22222222']);
+      assert.equal(dock.closed, false);
+    } finally {
+      plain.instance.dispose();
+      dock.instance.dispose();
+    }
+  });
+
+  void it('marks a finished task seen once its output opened elsewhere, but never a running one', async () => {
+    const tasks = [
+      task({ id: 'brunning1' }),
+      task({ id: 'bfinished', status: 'completed', endTime: Date.now() }),
+    ];
+    const h = manager({ openOutput: () => undefined }, tasks);
+    try {
+      h.instance.handleInput('h');
+      h.instance.handleInput('o');
+      h.instance.handleInput('\x1b[B');
+      h.instance.handleInput('O');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual([...h.seen], ['bfinished']);
+      assert.match(stripAnsi(h.instance.render(118).join('\n')), /Opened output of Component Task/);
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  for (const { name, openOutput } of [
+    {
+      name: 'throwing',
+      openOutput: () => {
+        throw new Error('tmux not found');
+      },
+    },
+    { name: 'rejecting', openOutput: () => Promise.reject(new Error('tmux not found')) },
+  ]) {
+    void it(`shows a ${name} viewer's failure in the dock instead of passing it to Pi`, async () => {
+      const h = manager({ openOutput }, [task({ status: 'failed', endTime: Date.now() })]);
+      try {
+        assert.doesNotThrow(() => {
+          h.instance.handleInput('o');
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.match(stripAnsi(h.instance.render(118).join('\n')), /Open failed: tmux not found/);
+        assert.equal(h.seen.size, 0, 'an output that never opened stays unread');
+      } finally {
+        h.instance.dispose();
+      }
+    });
+  }
+
+  void it('fills the available overlay width in list and detail views', () => {
+    const h = manager();
+    try {
+      for (const width of [90, 160, 220]) {
+        const lines = h.instance.render(width);
+        assert.equal(visibleWidth(lines[0] ?? ''), width);
+        assertWidth(lines, width);
+      }
+      h.instance.handleInput('\r');
+      for (const width of [90, 160, 220]) {
+        const lines = h.instance.render(width);
+        assert.equal(visibleWidth(lines[0] ?? ''), width);
+        const outputTop = lines.find((line) => stripAnsi(line).startsWith('│ ╭'));
+        assert.ok(outputTop, 'detail includes an output frame');
+        assert.equal(stripAnsi(outputTop).indexOf('╮'), width - 3);
+        assertWidth(lines, width);
+      }
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  void it('centers a capped panel on a wide terminal and fills a narrow one', () => {
+    const h = manager();
+    try {
+      for (const { columns, left, right } of [
+        { columns: 200, left: 41, right: 41 },
+        { columns: 80, left: 1, right: 1 },
+      ]) {
+        const screen = overlayScreen({ rows: 60, columns }, h.instance, TASK_DOCK_OVERLAY_OPTIONS);
+        const top = screen.find((line) => line.includes('╭'));
+        assert.ok(top, 'the panel must be on screen');
+        assert.equal(top.indexOf('╭'), left);
+        assert.equal(columns - 1 - top.indexOf('╮'), right);
+      }
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  void it('keeps the whole detail panel on screen at any terminal height', () => {
+    const kinds: Record<string, Partial<BackgroundTaskForUi>> = {
+      shell: {},
+      agent: {
+        isAgent: true,
+        model: 'openai-codex/gpt-5.5',
+        contextUsage: { tokens: 42_000, contextWindow: 200_000, percent: 21 },
+        tokenUsage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+        toolUsage: { total: 3, failed: 1, byName: { bash: 2, read: 1 } },
+      },
+      failed: {
+        status: 'failed',
+        exitCode: 1,
+        error: 'Exited with code 1',
+        description: 'Nightly',
+      },
+      heredoc: { command: 'cat <<EOF\none\ntwo\nEOF', error: 'first\r\nsecond' },
+    };
+    for (const [kind, overrides] of Object.entries(kinds)) {
+      const h = manager({ initialTaskId: 'b12345678' }, [task(overrides)]);
+      try {
+        h.instance.handleInput('c'); // The action message takes one more row.
+        for (const rows of [80, 50, 40, 30, 24, 20, 12])
+          assertPanelOnScreen(h, rows, `${kind} at ${String(rows)} rows`);
+      } finally {
+        h.instance.dispose();
+      }
+    }
+  });
+
+  void it('fits the list to a short terminal, keeps the selection visible, and follows a resize', () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      task({ id: `b${String(i).padStart(8, '0')}`, startTime: Date.now() - i * 1000 }),
+    );
+    const h = manager({}, many);
+    try {
+      for (const rows of [60, 30, 24, 12]) assertPanelOnScreen(h, rows, `${String(rows)} rows`);
+      h.terminal.rows = 24;
+      for (let page = 0; page < 3; page++) h.instance.handleInput('\x1b[6~');
+      const short = stripAnsi(h.instance.render(118).join('\n'));
+      assert.match(short, /Showing 9-20 of 20/);
+      assert.match(short, /› .*b00000019/);
+      h.terminal.rows = 60;
+      assert.match(stripAnsi(h.instance.render(118).join('\n')), /Showing 7-20 of 20/);
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  void it('trades facts shown elsewhere for output lines on a short terminal', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pi-bg-short-'));
+    try {
+      const outputAbsPath = join(dir, 'task.output');
+      const fileLines = Array.from(
+        { length: 40 },
+        (_, i) => `LINE-${String(i + 1).padStart(3, '0')}`,
+      );
+      await writeFile(outputAbsPath, `${fileLines.join('\n')}\n`, 'utf8');
+      const h = manager({ initialTaskId: 'b12345678' }, [task({ outputAbsPath })]);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        h.terminal.rows = 24;
+        let text = stripAnsi(h.instance.render(118).join('\n'));
+        assert.match(text, /Status: running/);
+        assert.match(text, /Command: printf component-ok/);
+        assert.doesNotMatch(text, /Name:|ID:|Model:|Context:|Tokens:|Tools:/);
+        assert.match(text, /LINE-037[\s\S]*LINE-040/);
+        assert.doesNotMatch(text, /LINE-036/);
+        h.instance.handleInput('\x1b[5~');
+        assert.match(stripAnsi(h.instance.render(118).join('\n')), /lines 33\u201336 of 40/);
+        h.terminal.rows = 60;
+        text = stripAnsi(h.instance.render(118).join('\n'));
+        assert.match(text, /Name: Component Task/);
+        assert.match(text, /Tools: not reported by this background task/);
+      } finally {
+        h.instance.dispose();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  void it('colors the frame, header, selection, and output box with their own theme tokens', () => {
+    // Every token gets its own color, so painting with the wrong token fails.
+    const color = (index: number): string => `#${(index + 1).toString(16).padStart(6, '0')}`;
+    const distinct = new Theme(
+      Object.fromEntries(themeColors.map((token, i) => [token, color(i)])) as ThemeForegrounds,
+      Object.fromEntries(themeBackgrounds.map((token, i) => [token, color(i)])) as ThemeBackgrounds,
+      'truecolor',
+    );
+    const h = manager({}, [task()], distinct);
+    try {
+      const [top, header, ...rest] = h.instance.render(90);
+      assert.equal(top, distinct.fg('borderAccent', `╭${'─'.repeat(88)}╮`));
+      const title = distinct.fg('customMessageText', ' bg tasks focused'.padEnd(88));
+      assert.ok(header?.includes(distinct.bg('customMessageBg', title)));
+      const selected = rest.find((line) => stripAnsi(line).includes('›'));
+      assert.ok(selected?.includes(distinct.getBgAnsi('selectedBg')));
+      h.instance.handleInput('\r');
+      const outputBox = distinct.fg('borderMuted', `╭${'─'.repeat(84)}╮`);
+      assert.ok(h.instance.render(90).some((line) => line.includes(outputBox)));
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
   void it('passes the selected survival flag to dock rerun and accepts a new id/nonce', async () => {
     const original = task({
       id: 'bsurvive1',
