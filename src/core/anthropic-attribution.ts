@@ -2527,19 +2527,31 @@ function buildFetchHeaders(
   };
 }
 
-function mapStopReason(reason: unknown): AssistantMessageLike['stopReason'] {
+function mapStopReason(reason: string): AssistantMessageLike['stopReason'] {
   switch (reason) {
     case 'end_turn':
     case 'pause_turn':
     case 'stop_sequence':
       return 'stop';
     case 'max_tokens':
+    case 'model_context_window_exceeded':
       return 'length';
     case 'tool_use':
       return 'toolUse';
     default:
       return 'error';
   }
+}
+
+/** Readable turn error for a stop reason that ends the turn as an error: a refusal or a value this build does not know. */
+function stopReasonErrorMessage(reason: string, stopDetails: unknown): string {
+  if (reason === 'refusal') {
+    const explanation = isPlainObject(stopDetails) ? stopDetails['explanation'] : undefined;
+    return isNonEmptyString(explanation)
+      ? `Claude declined the request (stop_reason "refusal"): ${explanation}`
+      : 'Claude declined the request (stop_reason "refusal").';
+  }
+  return `Claude ended the response with stop_reason ${JSON.stringify(reason)}.`;
 }
 
 function parseStreamingJsonFragment(text: string): unknown {
@@ -3344,9 +3356,7 @@ export function streamAnthropicViaBetaMessages(
           if (typeof stopReason === 'string') {
             const mapped = mapStopReason(stopReason);
             if (mapped === 'error') {
-              throw new Error(
-                `Anthropic beta messages stream emitted unsupported stop reason ${JSON.stringify(stopReason)}`,
-              );
+              throw new Error(stopReasonErrorMessage(stopReason, event['delta']['stop_details']));
             }
             output.stopReason = mapped;
             sawTerminalStopReason = true;

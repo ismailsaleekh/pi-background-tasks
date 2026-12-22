@@ -33,6 +33,7 @@ For Anthropic sessions it registers the package-owned `anthropic` provider trans
 - system, final-tool, and final-conversation cache surfaces;
 - provider-authoritative usage, cache diagnostics, and one-hour cache-write accounting when reported;
 - strict SSE completion: matching event names, one `message_start`, closed content blocks, a recognized terminal stop reason, and one `message_stop` are required before success or lineage persistence.
+- stop reasons: `end_turn`, `pause_turn`, and `stop_sequence` end the turn normally; `max_tokens` and `model_context_window_exceeded` end it as `length`; `tool_use` continues with tools. `refusal` and any stop reason this build does not know end the turn as a readable error that names the stop reason (a refusal includes Anthropic's `stop_details.explanation` when present), keeping the partial reply and never persisting lineage.
 
 The extension reads `userID` and `oauthAccount.accountUuid` without writing account configuration. The loader precedence is: an explicit `loadClaudeAttributionAccount(path)` argument (the programmatic/test seam), then `PI_ANTHROPIC_ACCOUNT_CONFIG_PATH`, then `~/.claude.json`. An explicit selection must be a non-empty absolute file path. The selected file must be readable JSON with both non-empty fields; failures identify the selected path and field without fabricating account data. The package does not infer a Claude config-directory convention. Package-owned children inherit the path variable unchanged without copying account contents into their environment.
 

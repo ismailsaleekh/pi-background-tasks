@@ -97,6 +97,22 @@ function completedSse(id: string): Response {
   );
 }
 
+/** One streamed text block, then the given terminal message_delta. */
+function partialTextSse(id: string, delta: JsonObject): Response {
+  const events = [
+    { type: 'message_start', message: { id, usage: {} } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta, usage: {} },
+    { type: 'message_stop' },
+  ];
+  return new Response(
+    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  );
+}
+
 function systemTextOf(payload: JsonObject): string {
   const system = payload['system'];
   assert.ok(Array.isArray(system));
@@ -229,7 +245,12 @@ void describe('global Anthropic attribution extension', () => {
   });
 
   void it('resolves Claude models this build has never seen from Pi model metadata', () => {
-    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-7']) {
+    for (const id of [
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+      'claude-opus-7',
+    ]) {
       const policy = resolveClaudeCodeModelPolicy({
         provider: 'anthropic',
         id,
@@ -259,7 +280,10 @@ void describe('global Anthropic attribution extension', () => {
         { ...binding, modelId: 'x' },
       );
     }
-    const fable5 = resolveClaudeCodeModelPolicy({ id: 'claude-fable-5', compat: PI_ADAPTIVE_COMPAT });
+    const fable5 = resolveClaudeCodeModelPolicy({
+      id: 'claude-fable-5',
+      compat: PI_ADAPTIVE_COMPAT,
+    });
     assert.equal(fable5.enforcesThinkingPrefixBinding, false);
     assert.equal(fable5.beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
   });
@@ -326,6 +350,61 @@ void describe('global Anthropic attribution extension', () => {
       assert.deepEqual(captured['output_config'], { effort: 'max' });
       assert.equal(captured['diagnostics'], undefined);
       assert.equal(beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
+    });
+  }
+
+  for (const { name, delta, stopReason, errorMessage } of [
+    {
+      name: 'a refusal with an explanation',
+      delta: {
+        stop_reason: 'refusal',
+        stop_details: { type: 'refusal', explanation: 'Policy text.' },
+      },
+      stopReason: 'error',
+      errorMessage: 'Claude declined the request (stop_reason "refusal"): Policy text.',
+    },
+    {
+      name: 'a refusal without an explanation',
+      delta: { stop_reason: 'refusal' },
+      stopReason: 'error',
+      errorMessage: 'Claude declined the request (stop_reason "refusal").',
+    },
+    {
+      name: 'an unknown stop reason',
+      delta: { stop_reason: 'some_future_reason' },
+      stopReason: 'error',
+      errorMessage: 'Claude ended the response with stop_reason "some_future_reason".',
+    },
+    {
+      name: 'a context-window stop',
+      delta: { stop_reason: 'model_context_window_exceeded' },
+      stopReason: 'length',
+      errorMessage: undefined,
+    },
+  ] as const) {
+    void it(`ends ${name} as ${stopReason} and keeps the partial reply`, async (t) => {
+      t.mock.method(globalThis, 'fetch', () =>
+        Promise.resolve(partialTextSse(`msg_${delta.stop_reason}`, delta)),
+      );
+      const result = await streamAnthropicViaBetaMessages(
+        {
+          provider: 'anthropic',
+          api: 'anthropic-messages',
+          id: 'claude-sonnet-4-5',
+          baseUrl: 'https://api.anthropic.com',
+          maxTokens: 64_000,
+          reasoning: true,
+        },
+        { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
+        { apiKey: 'sk-ant-oat-test', sessionId: '11111111-2222-4333-8444-555555555555' },
+        { loadAccount: () => ATTRIBUTION_ACCOUNT },
+      ).result();
+      assert.equal(result.stopReason, stopReason, result.errorMessage);
+      assert.equal(result.errorMessage, errorMessage);
+      assert.deepEqual(
+        result.content.map((block) => (block['type'] === 'text' ? block['text'] : block['type'])),
+        ['partial'],
+      );
     });
   }
 
