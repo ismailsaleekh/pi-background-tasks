@@ -147,7 +147,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:2efc1a60989554b2507d7c796ab2dba96a0f4d126f7840ebe883324e8407c107",
+      "authored_body_sha256": "sha256:127ad28dab5d0bdfc40719e125a8cb499eea5a5ab54bdafbdeb898e2659698f9",
       "covers_sources": [
         "extensions/background-tasks.ts",
         "src/core/config.ts",

@@ -94,8 +94,7 @@ async function runExpect(
     options.fusionFakeMergedText === undefined
       ? undefined
       : await installFusionFakePi(root, { mergedText: options.fusionFakeMergedText });
-  // Some scenarios (e.g. scrolling the tall detail view) need a taller pty so the
-  // bottom-anchored dock is not clipped; stty_init must be set before spawn.
+  // stty_init must be set before spawn.
   const requestedSize = options.size ?? size;
   const sttyInit = requestedSize
     ? `set stty_init {rows ${String(requestedSize.rows)} columns ${String(requestedSize.cols)}}\n`
@@ -367,9 +366,11 @@ expect {
 send "x"
 `,
         45,
-        { rows: 80, cols: 120 },
+        // A standard terminal: the whole detail panel must fit, key hints included.
+        { rows: 24, cols: 120 },
       );
       assert.match(output, /PTY Scroll/);
+      assert.match(output, /r refresh · k stop/);
       assert.match(output, /lines [0-9]+.*of 60/);
     },
   );

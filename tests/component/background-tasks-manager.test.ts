@@ -104,6 +104,7 @@ function manager(
 ) {
   let closed = false;
   let renders = 0;
+  const terminal = { rows: 60 };
   const stopped: string[] = [];
   const paths: string[] = [];
   const seen = new Set<string>();
@@ -112,6 +113,7 @@ function manager(
       requestRender: () => {
         renders++;
       },
+      terminal,
     },
     activeTheme,
     () => {
@@ -162,6 +164,7 @@ function manager(
   );
   return {
     instance,
+    terminal,
     get closed() {
       return closed;
     },
@@ -176,6 +179,19 @@ function manager(
 
 function assertWidth(lines: string[], width: number) {
   for (const line of lines) assert.ok(visibleWidth(stripAnsi(line)) <= width, line);
+}
+
+/** What the user sees: an unbroken panel that ends with its key hints and bottom border. */
+function assertPanelOnScreen(h: ReturnType<typeof manager>, rows: number, label: string) {
+  h.terminal.rows = rows;
+  const panel = overlayScreen({ rows, columns: 140 }, h.instance, TASK_DOCK_OVERLAY_OPTIONS).filter(
+    (line) => line.trim() !== '',
+  );
+  assert.match(panel.at(0) ?? '', /╭─+╮/u, label);
+  assert.match(panel.at(-2) ?? '', /x close/u, label);
+  assert.match(panel.at(-1) ?? '', /╰─+╯/u, label);
+  for (const line of panel) assert.match(line, /^ *[╭│╰]/u, label);
+  assert.ok(panel.length <= Math.floor(rows * 0.9), label);
 }
 
 void describe('BackgroundTasksManager component', () => {
@@ -216,6 +232,88 @@ void describe('BackgroundTasksManager component', () => {
       }
     } finally {
       h.instance.dispose();
+    }
+  });
+
+  void it('keeps the whole detail panel on screen at any terminal height', () => {
+    const kinds: Record<string, Partial<BackgroundTaskForUi>> = {
+      shell: {},
+      agent: {
+        isAgent: true,
+        model: 'openai-codex/gpt-5.5',
+        contextUsage: { tokens: 42_000, contextWindow: 200_000, percent: 21 },
+        tokenUsage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+        toolUsage: { total: 3, failed: 1, byName: { bash: 2, read: 1 } },
+      },
+      failed: {
+        status: 'failed',
+        exitCode: 1,
+        error: 'Exited with code 1',
+        description: 'Nightly',
+      },
+      heredoc: { command: 'cat <<EOF\none\ntwo\nEOF', error: 'first\r\nsecond' },
+    };
+    for (const [kind, overrides] of Object.entries(kinds)) {
+      const h = manager({ initialTaskId: 'b12345678' }, [task(overrides)]);
+      try {
+        h.instance.handleInput('c'); // The action message takes one more row.
+        for (const rows of [80, 50, 40, 30, 24, 20, 12])
+          assertPanelOnScreen(h, rows, `${kind} at ${String(rows)} rows`);
+      } finally {
+        h.instance.dispose();
+      }
+    }
+  });
+
+  void it('fits the list to a short terminal, keeps the selection visible, and follows a resize', () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      task({ id: `b${String(i).padStart(8, '0')}`, startTime: Date.now() - i * 1000 }),
+    );
+    const h = manager({}, many);
+    try {
+      for (const rows of [60, 30, 24, 12]) assertPanelOnScreen(h, rows, `${String(rows)} rows`);
+      h.terminal.rows = 24;
+      for (let page = 0; page < 3; page++) h.instance.handleInput('\x1b[6~');
+      const short = stripAnsi(h.instance.render(118).join('\n'));
+      assert.match(short, /Showing 9-20 of 20/);
+      assert.match(short, /› .*b00000019/);
+      h.terminal.rows = 60;
+      assert.match(stripAnsi(h.instance.render(118).join('\n')), /Showing 7-20 of 20/);
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  void it('trades facts shown elsewhere for output lines on a short terminal', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pi-bg-short-'));
+    try {
+      const outputAbsPath = join(dir, 'task.output');
+      const fileLines = Array.from(
+        { length: 40 },
+        (_, i) => `LINE-${String(i + 1).padStart(3, '0')}`,
+      );
+      await writeFile(outputAbsPath, `${fileLines.join('\n')}\n`, 'utf8');
+      const h = manager({ initialTaskId: 'b12345678' }, [task({ outputAbsPath })]);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        h.terminal.rows = 24;
+        let text = stripAnsi(h.instance.render(118).join('\n'));
+        assert.match(text, /Status: running/);
+        assert.match(text, /Command: printf component-ok/);
+        assert.doesNotMatch(text, /Name:|ID:|Model:|Context:|Tokens:|Tools:/);
+        assert.match(text, /LINE-037[\s\S]*LINE-040/);
+        assert.doesNotMatch(text, /LINE-036/);
+        h.instance.handleInput('\x1b[5~');
+        assert.match(stripAnsi(h.instance.render(118).join('\n')), /lines 33\u201336 of 40/);
+        h.terminal.rows = 60;
+        text = stripAnsi(h.instance.render(118).join('\n'));
+        assert.match(text, /Name: Component Task/);
+        assert.match(text, /Tools: not reported by this background task/);
+      } finally {
+        h.instance.dispose();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

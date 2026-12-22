@@ -73,7 +73,9 @@ A currently running opted ordinary task that crosses a supported real reload rem
 
 ## Dock output detail
 
-The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows up to 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+
+The dock uses at most 90% of the terminal height and always keeps its key hints visible. On a short terminal it shows fewer tasks or output lines, and the detail view leaves out facts shown elsewhere: the name and id (in the panel title) and the model, context, token, and tool rows (in the task list).
 
 ## Related docs
 
