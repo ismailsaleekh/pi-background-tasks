@@ -10,6 +10,7 @@ import {
   createAgentSession,
   createEventBus,
   DefaultResourceLoader,
+  initTheme,
   ModelRegistry,
   SessionManager,
   SettingsManager,
@@ -1421,10 +1422,7 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
       });
       await wait(session, taskFromResult(done).id);
       await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(
-        statuses.at(-1),
-        ' bg 1 done · Shift↓ · /bg-clear ',
-      );
+      assert.equal(statuses.at(-1), 'bg 1 done · Shift↓ · /bg-clear');
 
       const shortcuts = session.extensionRunner.getShortcuts({});
       assert.ok(shortcuts.has('ctrl+alt+c'));
@@ -1460,6 +1458,31 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
     } finally {
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
       session.dispose();
+    }
+  });
+
+  void it('styles the footer with the theme accent only where Pi has an active theme', async () => {
+    initTheme('dark');
+    for (const mode of ['tui', 'rpc'] as const) {
+      const { session } = await harness();
+      const statuses: Array<string | undefined> = [];
+      const ui = makeStatusUi(session.extensionRunner.getUIContext(), statuses, []);
+      session.extensionRunner.setUIContext(ui, mode);
+      try {
+        const running = await exec(session, 'bg_run', {
+          isAgent: false,
+          name: 'Footer Theme',
+          command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        });
+        const text = 'bg 1 running · Shift↓';
+        assert.equal(statuses.at(-1), mode === 'tui' ? ui.theme.fg('accent', text) : text, mode);
+        await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
+      } finally {
+        await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+        session.dispose();
+      }
     }
   });
 

@@ -6,6 +6,7 @@ import {
   truncateToWidth,
   visibleWidth,
   type Component,
+  type OverlayOptions,
   type TUI,
 } from '@earendil-works/pi-tui';
 import {
@@ -25,6 +26,14 @@ export interface TaskManagerTheme {
 
 export type BackgroundTaskForUi = BgTaskSnapshot & { name: string; outputAbsPath: string };
 type BgTask = BackgroundTaskForUi;
+
+/** Where Pi places the dock. The panel fills this width, so Pi centers it on wide terminals. */
+export const TASK_DOCK_OVERLAY_OPTIONS: OverlayOptions = Object.freeze({
+  anchor: 'bottom-center',
+  width: 118,
+  maxHeight: '60%',
+  margin: { bottom: 1, left: 1, right: 1 },
+});
 
 const STATUS_INTERVAL_MS = 1000;
 // Detail-view scrollback reservoir. Larger than the model-facing log cap because
@@ -568,7 +577,7 @@ export class BackgroundTasksManager implements Component {
     const top = border(`╭${'─'.repeat(inner)}╮`);
     const bottom = border(`╰${'─'.repeat(inner)}╯`);
     const row = (content = '') =>
-      `${border('│')}${this.theme.fg('text', padAnsi(truncateToWidth(content, inner), inner))}${border('│')}`;
+      `${border('│')}${padAnsi(truncateToWidth(content, inner), inner)}${border('│')}`;
     const heading = (value: string) =>
       this.theme.bg(
         'customMessageBg',

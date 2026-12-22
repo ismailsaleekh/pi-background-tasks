@@ -7,9 +7,11 @@ import { Theme, type ThemeColor } from '@earendil-works/pi-coding-agent';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import {
   BackgroundTasksManager,
+  TASK_DOCK_OVERLAY_OPTIONS,
   type BackgroundTaskForUi,
 } from '../../src/ui/background-tasks-manager.js';
 import { stripAnsi } from '../helpers/normalize.js';
+import { overlayScreen } from '../helpers/tui-screen.js';
 
 const themeColors: readonly ThemeColor[] = [
   'accent',
@@ -199,36 +201,47 @@ void describe('BackgroundTasksManager component', () => {
     }
   });
 
-  for (const [name, foreground, background] of [
-    ['dark', '#eeeeee', '#222222'],
-    ['light', '#222222', '#eeeeee'],
-    ['terminal-default', '', ''],
-  ]) {
-    void it(`uses ${name} theme colors for headers, selection, and both frames`, () => {
-      const activeTheme = new Theme(
-        Object.fromEntries(themeColors.map((color) => [color, foreground])) as ThemeForegrounds,
-        Object.fromEntries(themeBackgrounds.map((color) => [color, background])) as ThemeBackgrounds,
-        'truecolor',
-      );
-      const h = manager({}, [task()], activeTheme);
-      try {
-        const lines = h.instance.render(90);
-        assert.equal(lines[0], activeTheme.fg('borderAccent', `╭${'─'.repeat(88)}╮`));
-        assert.ok(lines[1]?.includes(activeTheme.bg('customMessageBg',
-          activeTheme.fg('customMessageText', ' bg tasks focused'.padEnd(88)))));
-        const selected = lines.find((line) => stripAnsi(line).includes('›'));
-        assert.ok(selected?.includes(activeTheme.bg('selectedBg', '').replace(/\x1b\[49m$/u, '')));
-        assert.doesNotMatch(lines.join('\n'), /183;223;255|11;70;110|83;160;215/u);
-        assertWidth(lines, 90);
-        h.instance.handleInput('\r');
-        const detail = h.instance.render(90);
-        assert.ok(detail.some((line) => line.includes(activeTheme.fg('borderMuted', `╭${'─'.repeat(84)}╮`))));
-        assertWidth(detail, 90);
-      } finally {
-        h.instance.dispose();
+  void it('centers a capped panel on a wide terminal and fills a narrow one', () => {
+    const h = manager();
+    try {
+      for (const { columns, left, right } of [
+        { columns: 200, left: 41, right: 41 },
+        { columns: 80, left: 1, right: 1 },
+      ]) {
+        const screen = overlayScreen({ rows: 60, columns }, h.instance, TASK_DOCK_OVERLAY_OPTIONS);
+        const top = screen.find((line) => line.includes('╭'));
+        assert.ok(top, 'the panel must be on screen');
+        assert.equal(top.indexOf('╭'), left);
+        assert.equal(columns - 1 - top.indexOf('╮'), right);
       }
-    });
-  }
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  void it('colors the frame, header, selection, and output box with their own theme tokens', () => {
+    // Every token gets its own color, so painting with the wrong token fails.
+    const color = (index: number): string => `#${(index + 1).toString(16).padStart(6, '0')}`;
+    const distinct = new Theme(
+      Object.fromEntries(themeColors.map((token, i) => [token, color(i)])) as ThemeForegrounds,
+      Object.fromEntries(themeBackgrounds.map((token, i) => [token, color(i)])) as ThemeBackgrounds,
+      'truecolor',
+    );
+    const h = manager({}, [task()], distinct);
+    try {
+      const [top, header, ...rest] = h.instance.render(90);
+      assert.equal(top, distinct.fg('borderAccent', `╭${'─'.repeat(88)}╮`));
+      const title = distinct.fg('customMessageText', ' bg tasks focused'.padEnd(88));
+      assert.ok(header?.includes(distinct.bg('customMessageBg', title)));
+      const selected = rest.find((line) => stripAnsi(line).includes('›'));
+      assert.ok(selected?.includes(distinct.getBgAnsi('selectedBg')));
+      h.instance.handleInput('\r');
+      const outputBox = distinct.fg('borderMuted', `╭${'─'.repeat(84)}╮`);
+      assert.ok(h.instance.render(90).some((line) => line.includes(outputBox)));
+    } finally {
+      h.instance.dispose();
+    }
+  });
 
   void it('passes the selected survival flag to dock rerun and accepts a new id/nonce', async () => {
     const original = task({

@@ -2,6 +2,13 @@ import { existsSync } from 'node:fs';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import { matchesKey, truncateToWidth, visibleWidth, } from '@earendil-works/pi-tui';
 import { boundedRead, compactWhitespace, formatCompactNumber, formatDuration, taskDisplayName, truncateChars, } from '../core/common.js';
+/** Where Pi places the dock. The panel fills this width, so Pi centers it on wide terminals. */
+export const TASK_DOCK_OVERLAY_OPTIONS = Object.freeze({
+    anchor: 'bottom-center',
+    width: 118,
+    maxHeight: '60%',
+    margin: { bottom: 1, left: 1, right: 1 },
+});
 const STATUS_INTERVAL_MS = 1000;
 // Detail-view scrollback reservoir. Larger than the model-facing log cap because
 // this is a UI-only read; a local 128KiB tail read per second is negligible and
@@ -505,7 +512,7 @@ export class BackgroundTasksManager {
         const border = (value) => this.theme.fg('borderAccent', value);
         const top = border(`╭${'─'.repeat(inner)}╮`);
         const bottom = border(`╰${'─'.repeat(inner)}╯`);
-        const row = (content = '') => `${border('│')}${this.theme.fg('text', padAnsi(truncateToWidth(content, inner), inner))}${border('│')}`;
+        const row = (content = '') => `${border('│')}${padAnsi(truncateToWidth(content, inner), inner)}${border('│')}`;
         const heading = (value) => this.theme.bg('customMessageBg', this.theme.fg('customMessageText', padAnsi(truncateToWidth(` ${value}`, inner), inner)));
         const header = heading(title);
         const subtitleLine = heading(subtitle);
