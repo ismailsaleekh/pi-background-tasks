@@ -12,9 +12,9 @@ covers_sources: []
 <!-- pi-docs:begin name="shortcut-contracts" generator="scripts/docs/generate.mjs" -->
 | Shortcut | Availability | Default | Description | Provenance |
 | --- | --- | --- | --- | --- |
-| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:824` |
-| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:832` |
-| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:815` |
+| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:803` |
+| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:811` |
+| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:794` |
 <!-- pi-docs:end name="shortcut-contracts" -->
 
 ## Registered shortcuts
@@ -73,7 +73,9 @@ A currently running opted ordinary task that crosses a supported real reload rem
 
 ## Dock output detail
 
-The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows up to 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+
+The dock uses at most 90% of the terminal height and always keeps its key hints visible. On a short terminal it shows fewer tasks or output lines, and the detail view leaves out facts shown elsewhere: the name and id (in the panel title) and the model, context, token, and tool rows (in the task list).
 
 ## Related docs
 

@@ -61,13 +61,15 @@ The footer and task manager follow Pi's active theme rather than a fixed palette
 
 `TASK_DOCK_OVERLAY_OPTIONS` in `src/ui/background-tasks-manager.ts` owns the overlay geometry: at most 118 columns, centered by Pi, and the panel fills the width Pi gives it. Every color is a semantic Pi theme token, so the dock follows the active theme: `borderAccent` for the frame, `borderMuted` for the output box, `customMessageBg`/`customMessageText` for the header, and `selectedBg` for the selected row. The package has no color setting of its own.
 
+The panel sizes its own height from the live terminal: at most 90% of the rows, re-read on every render so a resize applies at once. `frame()` always keeps the key hints and the bottom border on screen and turns multi-line commands or errors into single rows. The list shows up to 14 tasks. When fewer than 3 output lines would fit, the detail view leaves out the facts shown elsewhere: name and id (title and subtitle) and telemetry (list row). The overlay options set no `maxHeight`, because Pi clips an oversized overlay from the bottom, which is where the key hints are.
+
 The list view supports selection, paging, stop, confirmed stop-all, history toggle, rerun, output path, and close. Rerun is shell-task-only: typed delegate and Fusion tasks fail with guidance to relaunch through their owning tool rather than executing their display command as a shell command. Rerunning an opted survivor preserves `surviveReload:true`, but it is a new execution with a new id/nonce and the current activation's shell policy, timeout, and output cap. The detail view shows task identity, status, runtime, output path, description, task-owned model/context/tokens/tools when reported, command, error, and an output tail.
 
 Detail output semantics:
 
 - reads a UI-only tail buffer of 128 KiB;
 - refreshes every second only while following;
-- shows 12 output lines;
+- shows up to 12 output lines, fewer on a short terminal;
 - scrolling up pauses follow and freezes the buffer;
 - reaching the bottom or pressing `r` resumes follow;
 - missing output files and read failures are displayed in the detail box.

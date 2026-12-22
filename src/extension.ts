@@ -70,10 +70,6 @@ import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.
  */
 
 const STATUS_INTERVAL_MS = 1000;
-// Overlay sizing for the task dock. The manager is told the resulting row budget so it can
-// shrink its scrolling windows instead of letting the host clip the bottom of the panel.
-const MANAGER_OVERLAY_MAX_HEIGHT_PERCENT = 90;
-const MANAGER_OVERLAY_MARGIN_BOTTOM = 1;
 const COMMAND_PREVIEW_CHARS = 90;
 
 /**
@@ -580,18 +576,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     try {
       await ctx.ui.custom<TaskManagerResult>(
         (tui, theme, _keybindings, done) => {
-          const frameRowBudget = (): number => {
-            const rows = tui.terminal?.rows;
-            if (typeof rows !== 'number' || !Number.isFinite(rows) || rows <= 0)
-              return Number.POSITIVE_INFINITY;
-            const byPercent = Math.floor((rows * MANAGER_OVERLAY_MAX_HEIGHT_PERCENT) / 100);
-            return Math.max(
-              1,
-              Math.min(byPercent, Math.max(1, rows - MANAGER_OVERLAY_MARGIN_BOTTOM)),
-            );
-          };
           const managerOptions = {
-            maxFrameRows: frameRowBudget,
             getTasks: () => registry.allTasks(),
             stopTask: async (task: BackgroundTaskForUi) => {
               await registry.stopTask(registry.resolveTask(task.id), 'user');
@@ -647,13 +632,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
             });
           return new BackgroundTasksManager(tui, theme, done, managerOptions);
         },
-        {
-          overlay: true,
-          overlayOptions: {
-            ...TASK_DOCK_OVERLAY_OPTIONS,
-            maxHeight: `${MANAGER_OVERLAY_MAX_HEIGHT_PERCENT}%` as const,
-          },
-        },
+        { overlay: true, overlayOptions: TASK_DOCK_OVERLAY_OPTIONS },
       );
     } finally {
       dockOpen = false;

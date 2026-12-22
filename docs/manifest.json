@@ -147,7 +147,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:2efc1a60989554b2507d7c796ab2dba96a0f4d126f7840ebe883324e8407c107",
+      "authored_body_sha256": "sha256:127ad28dab5d0bdfc40719e125a8cb499eea5a5ab54bdafbdeb898e2659698f9",
       "covers_sources": [
         "extensions/background-tasks.ts",
         "src/core/config.ts",
@@ -968,7 +968,7 @@
         "id": "command:bg",
         "kind": "command",
         "name": "bg",
-        "source": "src/extension.ts:763"
+        "source": "src/extension.ts:742"
       },
       {
         "availability": "always",
@@ -977,7 +977,7 @@
         "id": "command:bg-clear",
         "kind": "command",
         "name": "bg-clear",
-        "source": "src/extension.ts:806"
+        "source": "src/extension.ts:785"
       },
       {
         "availability": "always",
@@ -986,7 +986,7 @@
         "id": "command:bg-tasks",
         "kind": "command",
         "name": "bg-tasks",
-        "source": "src/extension.ts:798"
+        "source": "src/extension.ts:777"
       },
       {
         "availability": "feature:attribution",
@@ -1022,7 +1022,7 @@
         "id": "command:jobs",
         "kind": "command",
         "name": "jobs",
-        "source": "src/extension.ts:840"
+        "source": "src/extension.ts:819"
       },
       {
         "availability": "always",
@@ -1031,7 +1031,7 @@
         "id": "command:kill",
         "kind": "command",
         "name": "kill",
-        "source": "src/extension.ts:884"
+        "source": "src/extension.ts:863"
       },
       {
         "availability": "always",
@@ -1040,7 +1040,7 @@
         "id": "command:logs",
         "kind": "command",
         "name": "logs",
-        "source": "src/extension.ts:853"
+        "source": "src/extension.ts:832"
       },
       {
         "availability": "always",
@@ -1049,7 +1049,7 @@
         "id": "command:tasks",
         "kind": "command",
         "name": "tasks",
-        "source": "src/extension.ts:790"
+        "source": "src/extension.ts:769"
       }
     ],
     "eventbus": [
@@ -1107,7 +1107,7 @@
         "id": "renderer:background-task-notification",
         "kind": "renderer",
         "name": "background-task-notification",
-        "source": "src/extension.ts:664"
+        "source": "src/extension.ts:643"
       },
       {
         "availability": "feature:fusion",
@@ -1126,7 +1126,7 @@
         "id": "shortcut:ctrl+alt+b",
         "kind": "shortcut",
         "name": "ctrl+alt+b",
-        "source": "src/extension.ts:824"
+        "source": "src/extension.ts:803"
       },
       {
         "availability": "always",
@@ -1135,7 +1135,7 @@
         "id": "shortcut:ctrl+alt+c",
         "kind": "shortcut",
         "name": "ctrl+alt+c",
-        "source": "src/extension.ts:832"
+        "source": "src/extension.ts:811"
       },
       {
         "availability": "dock:shift+down",
@@ -1144,7 +1144,7 @@
         "id": "shortcut:shift+down",
         "kind": "shortcut",
         "name": "shift+down",
-        "source": "src/extension.ts:815"
+        "source": "src/extension.ts:794"
       }
     ],
     "tool": [
@@ -1261,7 +1261,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1172"
+        "source": "src/extension.ts:1151"
       },
       {
         "availability": "always",
@@ -1297,7 +1297,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1127"
+        "source": "src/extension.ts:1106"
       },
       {
         "availability": "any(feature:delegate,feature:fusion)",
@@ -1392,7 +1392,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:917"
+        "source": "src/extension.ts:896"
       },
       {
         "availability": "feature:attested",
@@ -1455,7 +1455,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1027"
+        "source": "src/extension.ts:1006"
       },
       {
         "availability": "always",
@@ -1481,7 +1481,7 @@
           "required": [],
           "type": "object"
         },
-        "source": "src/extension.ts:1096"
+        "source": "src/extension.ts:1075"
       },
       {
         "availability": "feature:fusion",
