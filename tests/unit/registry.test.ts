@@ -639,6 +639,42 @@ void describe('BackgroundTaskRegistry', () => {
     }
   });
 
+  void it('reports an owner-backed consumer ended by an unexpected signal as failed', async () => {
+    const hub = createReloadShellOwnerHubForTests({ handoffTimeoutMs: 1000 });
+    const h = await createHarness({
+      reloadShellOwner: hub,
+      killGraceMs: 10,
+      stopWaitMs: 200,
+      killProcess: () => true,
+    });
+    const identity = makeReloadShellIdentity(h.ctx.sessionId ?? '', realpathSync(h.cwd));
+    const claim = hub.beginActivation(identity, 'startup', 'b'.repeat(32));
+    const adapter = await h.registry.stageReloadActivation(claim);
+    const lease = hub.commitActivation(claim, adapter);
+    try {
+      const task = await h.registry.startTask(h.ctx, 'node owner-consumer.js', {
+        name: 'Owner signal',
+        isAgent: false,
+        surviveReload: true,
+        notifyOnCompletion: false,
+        triggerOnCompletion: false,
+      });
+      assert.ok(task.reloadExecution);
+      lastSpawn(h).child.close(null, 'SIGKILL');
+      await waitFor(() => task.status !== 'running', 'owner-backed signal termination');
+      assert.equal(task.status, 'failed');
+      assert.equal(task.signal, 'SIGKILL');
+      assert.match(task.error ?? '', /SIGKILL/u);
+    } finally {
+      h.registry.releaseReloadActivation(lease);
+      h.registry.setShuttingDown(true);
+      for (const { child } of h.children) {
+        if (child.listenerCount('close') > 0) child.close(null, 'SIGTERM');
+      }
+      await cleanup(h.root);
+    }
+  });
+
   void it('retains a real failed-admission child owner until natural terminal settlement', async () => {
     if (process.platform === 'win32') return;
     const hub = createReloadShellOwnerHubForTests({ handoffTimeoutMs: 1000 });
@@ -2655,10 +2691,22 @@ setInterval(() => {}, 1000);
   });
 
   for (const scenario of [
-    { name: 'success', code: 0, signal: null, status: 'completed', delivery: 'followUp' },
+    { name: 'success', code: 0, signal: null, status: 'completed', delivery: 'steer' },
     { name: 'nonzero exit', code: 9, signal: null, status: 'failed', delivery: 'steer' },
-    { name: 'unexpected SIGTERM', code: null, signal: 'SIGTERM', status: 'failed', delivery: 'steer' },
-    { name: 'unexpected SIGKILL', code: null, signal: 'SIGKILL', status: 'failed', delivery: 'steer' },
+    {
+      name: 'unexpected SIGTERM',
+      code: null,
+      signal: 'SIGTERM',
+      status: 'failed',
+      delivery: 'steer',
+    },
+    {
+      name: 'unexpected SIGKILL',
+      code: null,
+      signal: 'SIGKILL',
+      status: 'failed',
+      delivery: 'steer',
+    },
     { name: 'timeout', code: null, signal: 'SIGTERM', status: 'failed', delivery: 'steer' },
     { name: 'user kill', code: null, signal: 'SIGTERM', status: 'killed', delivery: 'steer' },
     { name: 'notification only', code: 9, signal: null, status: 'failed', delivery: 'followUp' },
@@ -2686,12 +2734,16 @@ setInterval(() => {}, 1000);
         if (scenario.name === 'shutdown') h.registry.setShuttingDown(true);
         if (scenario.name === 'user kill') await h.registry.stopTask(task, 'user');
         else if (scenario.name !== 'timeout') child.close(scenario.code, scenario.signal);
-        await waitFor(() => task.status !== 'running' && task.terminalPublicationState !== 'pending',
-          'terminal finalization', 3000);
+        await waitFor(
+          () => task.status !== 'running' && task.terminalPublicationState !== 'pending',
+          'terminal finalization',
+          3000,
+        );
         assert.equal(task.status, scenario.status);
         assert.equal(task.exitCode, scenario.code);
         assert.equal(task.signal, scenario.signal);
-        if (scenario.name.startsWith('unexpected')) assert.match(task.error ?? '', /SIGTERM|SIGKILL/);
+        if (scenario.name.startsWith('unexpected'))
+          assert.match(task.error ?? '', /SIGTERM|SIGKILL/);
         if (scenario.name === 'timeout') assert.match(task.error ?? '', /Timed out/);
         if (scenario.delivery === undefined) {
           assert.equal(h.notifications.length, 0);
@@ -2702,8 +2754,8 @@ setInterval(() => {}, 1000);
             deliverAs: scenario.delivery,
             triggerTurn: scenario.name !== 'notification only',
           });
-          assert.equal(h.notifications[0]?.message.details.id, task.id);
-          assert.equal(h.notifications[0]?.message.details.status, scenario.status);
+          assert.equal(h.notifications[0].message.details.id, task.id);
+          assert.equal(h.notifications[0].message.details.status, scenario.status);
           child.close(scenario.code, scenario.signal);
           assert.equal(h.notifications.length, 1, 'duplicate close must not notify again');
         }

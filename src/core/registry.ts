@@ -8,11 +8,13 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import {
   boundedRead,
+  completionNotificationDelivery,
   deriveTaskNameFromCommand,
   escapeXml,
   formatAgentActivityLine,
   formatDuration,
   isJsonObject,
+  isSuccessfulExit,
   normalizeTaskName,
   parseAgentActivity,
   parseJsonText,
@@ -1769,7 +1771,7 @@ export class BackgroundTaskRegistry {
         } else if (task.killKind === 'output_cap') {
           status = 'failed';
           error = task.error ?? `Output exceeded cap of ${formatSize(this.maxOutputBytes)}`;
-        } else if (code === 0 && signalName === null) {
+        } else if (isSuccessfulExit(code, signalName)) {
           status = 'completed';
         } else {
           status = 'failed';
@@ -2152,7 +2154,7 @@ export class BackgroundTaskRegistry {
         } else if (task.killKind === 'timeout') {
           status = 'failed';
           error = task.error ?? `Timed out after ${String(request.timeoutSeconds ?? 0)}s`;
-        } else if (code === 0 && signalName === null) {
+        } else if (isSuccessfulExit(code, signalName)) {
           status = 'completed';
         } else {
           status = 'failed';
@@ -2409,7 +2411,7 @@ export class BackgroundTaskRegistry {
       });
 
       captured.child.on('close', (code, signalName) => {
-        let status: TaskStatus = (code ?? 0) === 0 && signalName === null ? 'completed' : 'failed';
+        let status: TaskStatus = isSuccessfulExit(code, signalName) ? 'completed' : 'failed';
         let error: string | undefined;
         if (task.killKind === 'timeout') {
           status = 'failed';
@@ -3953,10 +3955,7 @@ export class BackgroundTaskRegistry {
           details: snapshot(task),
         },
         {
-          deliverAs:
-            task.triggerOnCompletion && (task.status === 'failed' || task.status === 'killed')
-              ? 'steer'
-              : 'followUp',
+          deliverAs: completionNotificationDelivery(task.triggerOnCompletion),
           triggerTurn: task.triggerOnCompletion,
         },
       );

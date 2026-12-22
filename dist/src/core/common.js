@@ -18,6 +18,18 @@ export function rejectSurvivalForTaskKind(value, kind) {
     throw new ReloadSurvivalError('pi_bg_survive_reload_unsupported_task_kind', `${kind} does not support surviveReload; only ordinary isAgent:false shell tasks may survive reload`);
 }
 /**
+ * How Pi queues a terminal notification. A wake notification is steered so it reaches the
+ * model at the next turn boundary, after the current tool batch, instead of waiting for the
+ * whole agent run to end (#53). Pi starts a turn at once either way when the agent is idle.
+ */
+export function completionNotificationDelivery(triggerOnCompletion) {
+    return triggerOnCompletion ? 'steer' : 'followUp';
+}
+/** A child exit counts as success only with exit code 0 and no terminating signal. */
+export function isSuccessfulExit(code, signal) {
+    return code === 0 && signal === null;
+}
+/**
  * Describe the actual parent-agent completion path for one bg_run launch.
  * A wake request cannot take effect without the notification that carries it.
  */

@@ -367,6 +367,20 @@ export type CompletionDeliveryMode =
   | 'notification-only'
   | 'manual-monitoring';
 
+/**
+ * How Pi queues a terminal notification. A wake notification is steered so it reaches the
+ * model at the next turn boundary, after the current tool batch, instead of waiting for the
+ * whole agent run to end (#53). Pi starts a turn at once either way when the agent is idle.
+ */
+export function completionNotificationDelivery(triggerOnCompletion: boolean): 'steer' | 'followUp' {
+  return triggerOnCompletion ? 'steer' : 'followUp';
+}
+
+/** A child exit counts as success only with exit code 0 and no terminating signal. */
+export function isSuccessfulExit(code: number | null, signal: string | null): boolean {
+  return code === 0 && signal === null;
+}
+
 export interface CompletionDeliveryGuidance {
   readonly mode: CompletionDeliveryMode;
   readonly notificationEnabled: boolean;

@@ -27,6 +27,7 @@ const DEFAULT_USAGE = {
 
 type Scenario =
   | 'failure-priority'
+  | 'success-priority'
   | 'bg-run-follow-up'
   | 'notify-false'
   | 'wake-false'
@@ -49,9 +50,17 @@ interface ScriptedAssistantMessage extends Omit<AssistantMessage, 'content' | 's
 
 type ScriptedBlock = TextContent | ScriptedToolCall;
 
+/** Scenarios that finish a real background task during a tool batch and expect a mid-run notice. */
+function midTurnTerminalExit(scenario: Scenario): number | undefined {
+  if (scenario === 'failure-priority') return 9;
+  if (scenario === 'success-priority') return 0;
+  return undefined;
+}
+
 function parseScenario(value: string | undefined): Scenario {
   if (
     value === 'failure-priority' ||
+    value === 'success-priority' ||
     value === 'bg-run-follow-up' ||
     value === 'notify-false' ||
     value === 'wake-false' ||
@@ -159,18 +168,34 @@ function responseFor(
   contract: EventDrivenContractCheck,
   context: Context,
 ): ScriptedAssistantMessage {
-  if (scenario === 'failure-priority') {
+  if (midTurnTerminalExit(scenario) !== undefined) {
     if (callCount === 1) {
-      return assistant([
-        toolCall('scripted_terminal', {}, 'call-terminal'),
-        toolCall('scripted_echo', { value: 'batch tail' }, 'call-batch-tail'),
-      ], 'toolUse');
+      return assistant(
+        [
+          toolCall('scripted_terminal', {}, 'call-terminal'),
+          toolCall('scripted_echo', { value: 'batch tail' }, 'call-batch-tail'),
+        ],
+        'toolUse',
+      );
     }
-    if (context.messages.some((message) => summarizeMessage(message).includes('<background-task-notification>'))) {
-      return assistant([text('Failure observed after tool batch.')], 'stop');
+    if (
+      context.messages.some((message) =>
+        summarizeMessage(message).includes('<background-task-notification>'),
+      )
+    ) {
+      return assistant([text('Terminal notification observed after tool batch.')], 'stop');
     }
     if (callCount <= 4) {
-      return assistant([toolCall('scripted_echo', { value: 'independent work' }, `call-work-${String(callCount)}`)], 'toolUse');
+      return assistant(
+        [
+          toolCall(
+            'scripted_echo',
+            { value: 'independent work' },
+            `call-work-${String(callCount)}`,
+          ),
+        ],
+        'toolUse',
+      );
     }
     return assistant([text('Independent work finished.')], 'stop');
   }
@@ -361,34 +386,43 @@ export default function scriptedProviderExtension(pi: ExtensionAPI): void {
   let callCount = 0;
   const scenario = parseScenario(process.env['PI_BG_SCRIPTED_SCENARIO']);
 
-  if (scenario === 'failure-priority') {
+  const terminalExit = midTurnTerminalExit(scenario);
+  if (terminalExit !== undefined) {
     pi.registerTool({
       name: 'scripted_terminal',
       label: 'Scripted Terminal',
       executionMode: 'sequential',
-      description: 'Queue a real background failure during the current tool batch',
+      description: 'Finish a real background task during the current tool batch',
       parameters: { type: 'object', properties: {}, additionalProperties: false } as const,
       async execute(_id, _input, _signal, _onUpdate, ctx) {
         let sent: (() => void) | undefined;
-        const notification = new Promise<void>((resolve) => { sent = resolve; });
+        const notification = new Promise<void>((resolve) => {
+          sent = resolve;
+        });
         const registry = new BackgroundTaskRegistry({
           sendCompletionNotification(message, options) {
             pi.sendMessage(message, options);
-            record({ type: 'failure_queued', delivery: options.deliverAs });
+            record({ type: 'terminal_queued', delivery: options.deliverAs });
             sent?.();
           },
         });
-        const task = await registry.startTask({
-          cwd: ctx.cwd,
-          sessionId: ctx.sessionManager.getSessionId(),
-          modelRegistry: ctx.modelRegistry,
-        }, shellNode('process.exit(9)'), {
-          name: 'Priority failure', isAgent: false,
-          notifyOnCompletion: true, triggerOnCompletion: true,
-        });
+        const task = await registry.startTask(
+          {
+            cwd: ctx.cwd,
+            sessionId: ctx.sessionManager.getSessionId(),
+            modelRegistry: ctx.modelRegistry,
+          },
+          shellNode(`process.exit(${String(terminalExit)})`),
+          {
+            name: 'Mid-turn terminal',
+            isAgent: false,
+            notifyOnCompletion: true,
+            triggerOnCompletion: true,
+          },
+        );
         try {
           await notification;
-          return { content: [text('Failure queued.')], details: { taskId: task.id } };
+          return { content: [text('Terminal notification queued.')], details: { taskId: task.id } };
         } finally {
           await registry.stopAllRunning('shutdown');
         }
@@ -410,7 +444,7 @@ export default function scriptedProviderExtension(pi: ExtensionAPI): void {
     description: 'Test-only deterministic scripted provider tool',
     parameters: ScriptedEchoParams,
     execute(_toolCallId, input) {
-      if (scenario === 'failure-priority') record({ type: 'echo', value: input.value });
+      if (terminalExit !== undefined) record({ type: 'echo', value: input.value });
       if (input.fail) return Promise.reject(new Error('scripted echo failed intentionally'));
       return Promise.resolve({
         content: [{ type: 'text' as const, text: input.value ?? 'ok' }],

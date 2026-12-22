@@ -4,7 +4,7 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { formatSize } from '@earendil-works/pi-coding-agent';
-import { boundedRead, deriveTaskNameFromCommand, escapeXml, formatAgentActivityLine, formatDuration, isJsonObject, normalizeTaskName, parseAgentActivity, parseJsonText, rejectSurvivalForTaskKind, resolveShellPolicy, sanitizePathSegment, shellInvocationForPolicy, shellPolicySnapshot, shellQuote, snapshot, taskDisplayName, ReloadSurvivalError, } from './common.js';
+import { boundedRead, completionNotificationDelivery, deriveTaskNameFromCommand, escapeXml, formatAgentActivityLine, formatDuration, isJsonObject, isSuccessfulExit, normalizeTaskName, parseAgentActivity, parseJsonText, rejectSurvivalForTaskKind, resolveShellPolicy, sanitizePathSegment, shellInvocationForPolicy, shellPolicySnapshot, shellQuote, snapshot, taskDisplayName, ReloadSurvivalError, } from './common.js';
 import { ATTESTED_GIT_KILL_GRACE_MS, ATTESTED_GIT_MAX_OUTPUT_BYTES, ATTESTED_TASK_ID_PATTERN, } from './attested-pi-contract.js';
 import { closeAndFsyncOutputStream, writeFileFsynced, writeJsonAtomic } from './task-durable.js';
 import { assertWindowsCommandLineWithinLimit, piLaunchArgv, resolvePiLaunch, } from './pi-launch.js';
@@ -1337,7 +1337,7 @@ export class BackgroundTaskRegistry {
                     status = 'failed';
                     error = task.error ?? `Output exceeded cap of ${formatSize(this.maxOutputBytes)}`;
                 }
-                else if (code === 0 && signalName === null) {
+                else if (isSuccessfulExit(code, signalName)) {
                     status = 'completed';
                 }
                 else {
@@ -1671,7 +1671,7 @@ export class BackgroundTaskRegistry {
                     status = 'failed';
                     error = task.error ?? `Timed out after ${String(request.timeoutSeconds ?? 0)}s`;
                 }
-                else if (code === 0 && signalName === null) {
+                else if (isSuccessfulExit(code, signalName)) {
                     status = 'completed';
                 }
                 else {
@@ -1873,7 +1873,7 @@ export class BackgroundTaskRegistry {
                 void this.finalizeAttestedPiTask(task, attested, paths, argv, cwdRealpath, repoRootRealpath, startAuthority, auth, promptBytes, reportAbsPath, captured.stdoutChunks, captured.stderrChunks, 'failed', null, null, error.message);
             });
             captured.child.on('close', (code, signalName) => {
-                let status = (code ?? 0) === 0 && signalName === null ? 'completed' : 'failed';
+                let status = isSuccessfulExit(code, signalName) ? 'completed' : 'failed';
                 let error;
                 if (task.killKind === 'timeout') {
                     status = 'failed';
@@ -3217,9 +3217,7 @@ export class BackgroundTaskRegistry {
                 display: true,
                 details: snapshot(task),
             }, {
-                deliverAs: task.triggerOnCompletion && (task.status === 'failed' || task.status === 'killed')
-                    ? 'steer'
-                    : 'followUp',
+                deliverAs: completionNotificationDelivery(task.triggerOnCompletion),
                 triggerTurn: task.triggerOnCompletion,
             });
         }
