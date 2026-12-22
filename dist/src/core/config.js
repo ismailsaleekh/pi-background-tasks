@@ -12,6 +12,8 @@ export const PI_BG_DOCK_SHORTCUT_VALUES = Object.freeze([
     'off',
 ]);
 export const PI_BG_DEFAULT_DOCK_SHORTCUT = 'shift+down';
+export const PI_BG_FOOTER_DISPLAY_VALUES = Object.freeze(['all', 'running', 'off']);
+export const PI_BG_DEFAULT_FOOTER_DISPLAY = 'all';
 const CONFIG_VALUE_EXCERPT_CHARS = 96;
 function boundedConfigValue(value) {
     if (value.length <= CONFIG_VALUE_EXCERPT_CHARS)
@@ -56,17 +58,20 @@ function parseFeatures(rawValue) {
         attribution: selected.has('attribution'),
     });
 }
-function parseDockShortcut(rawValue) {
-    const raw = rawValue ?? PI_BG_DEFAULT_DOCK_SHORTCUT;
-    if (!PI_BG_DOCK_SHORTCUT_VALUES.includes(raw)) {
-        invalidConfig('PI_BG_DOCK_SHORTCUT', `accepted values are exactly ${PI_BG_DOCK_SHORTCUT_VALUES.join(',')}`, raw);
+/** Parse a setting that accepts exactly one of a few literal values. */
+function parseChoice(variable, rawValue, accepted, defaultValue) {
+    const raw = rawValue ?? defaultValue;
+    const choice = accepted.find((value) => value === raw);
+    if (choice === undefined) {
+        invalidConfig(variable, `accepted values are exactly ${accepted.join(',')}`, raw);
     }
-    return raw;
+    return choice;
 }
 export function parseBackgroundTasksConfig(env = process.env) {
     const features = parseFeatures(env['PI_BG_FEATURES']);
-    const dockShortcut = parseDockShortcut(env['PI_BG_DOCK_SHORTCUT']);
-    return Object.freeze({ features, dockShortcut });
+    const dockShortcut = parseChoice('PI_BG_DOCK_SHORTCUT', env['PI_BG_DOCK_SHORTCUT'], PI_BG_DOCK_SHORTCUT_VALUES, PI_BG_DEFAULT_DOCK_SHORTCUT);
+    const footerDisplay = parseChoice('PI_BG_FOOTER_DISPLAY', env['PI_BG_FOOTER_DISPLAY'], PI_BG_FOOTER_DISPLAY_VALUES, PI_BG_DEFAULT_FOOTER_DISPLAY);
+    return Object.freeze({ features, dockShortcut, footerDisplay });
 }
 export function dockShortcutFooterHint(shortcut) {
     if (shortcut === 'shift+down')

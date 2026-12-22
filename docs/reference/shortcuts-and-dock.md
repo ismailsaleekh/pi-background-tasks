@@ -12,9 +12,9 @@ covers_sources: []
 <!-- pi-docs:begin name="shortcut-contracts" generator="scripts/docs/generate.mjs" -->
 | Shortcut | Availability | Default | Description | Provenance |
 | --- | --- | --- | --- | --- |
-| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:806` |
-| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:814` |
-| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:797` |
+| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:811` |
+| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:819` |
+| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:802` |
 <!-- pi-docs:end name="shortcut-contracts" -->
 
 ## Registered shortcuts
@@ -33,7 +33,7 @@ Only the configured literal key is registered, so selecting the alternate key or
 
 ## Footer states
 
-The footer appears when there are running tasks, unseen finished tasks, or an update segment. Count labels are:
+The footer appears when there are running tasks or unseen finished tasks. Count labels are:
 
 - `running` for active tasks;
 - `failed` for status `failed`;
@@ -52,6 +52,16 @@ bg 1 running · focused
 ```
 
 The `/bg-clear` hint is hidden while the dock is open, where the entry hint becomes `focused`. A finished task's badge is marked seen when its detail view opens; `/bg-clear` or `Ctrl+Alt+C` marks all currently unseen finished tasks seen. Merely opening the list view or closing the dock does not clear badges.
+
+`PI_BG_FOOTER_DISPLAY` chooses how much the footer shows:
+
+| Value | Footer | Default |
+|---|---|---|
+| `all` | running and unseen finished counts | yes |
+| `running` | running count only, without the `/bg-clear` hint | no |
+| `off` | nothing | no |
+
+This is a display setting only. Completion notifications and wake-ups still arrive, finished tasks stay unread, and `/tasks`, `/bg-tasks`, `/bg-clear`, and the dock shortcut keep working. With `off`, a failed task is visible only through its notification and the dock. Invalid values fail extension load with `pi_bg_config_invalid`, and the setting is re-read on `/reload`.
 
 ## Colors
 

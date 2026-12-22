@@ -7,6 +7,7 @@ import {
   PI_BG_DEFAULT_FEATURES,
   PI_BG_DOCK_SHORTCUT_VALUES,
   PI_BG_FEATURE_VALUES,
+  PI_BG_FOOTER_DISPLAY_VALUES,
 } from '../../src/core/config.js';
 
 void describe('background task capability configuration', () => {
@@ -23,6 +24,7 @@ void describe('background task capability configuration', () => {
     });
     assert.equal(config.dockShortcut, 'shift+down');
     assert.equal(dockShortcutFooterHint(config.dockShortcut), 'Shift↓');
+    assert.equal(config.footerDisplay, 'all');
   });
 
   void it('parses every optional-feature subset without adding dependencies', () => {
@@ -55,6 +57,23 @@ void describe('background task capability configuration', () => {
         ['off', '/tasks'],
       ],
     );
+  });
+
+  void it('accepts exactly all, running, and off as the footer display', () => {
+    assert.deepEqual(PI_BG_FOOTER_DISPLAY_VALUES, ['all', 'running', 'off']);
+    for (const value of PI_BG_FOOTER_DISPLAY_VALUES) {
+      assert.equal(
+        parseBackgroundTasksConfig({ PI_BG_FOOTER_DISPLAY: value }).footerDisplay,
+        value,
+      );
+    }
+    for (const value of ['', 'ALL', ' running', 'off ', 'none', 'all,running']) {
+      assert.throws(
+        () => parseBackgroundTasksConfig({ PI_BG_FOOTER_DISPLAY: value }),
+        /pi_bg_config_invalid: PI_BG_FOOTER_DISPLAY accepted values are exactly all,running,off/,
+        value,
+      );
+    }
   });
 
   void it('rejects malformed values without fallback or unbounded echo', () => {

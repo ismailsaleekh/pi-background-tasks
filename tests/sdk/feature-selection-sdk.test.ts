@@ -23,6 +23,7 @@ import {
   BG_REQUEST_SCHEMA,
   BG_RESPONSE_CHANNEL,
   BG_RESPONSE_SCHEMA,
+  BG_TERMINAL_CHANNEL,
 } from '../../src/core/extension-api.js';
 
 const ambientAttributionPath = resolve('extensions/anthropic-attribution.ts');
@@ -33,22 +34,14 @@ const compiledBackgroundPath = resolve('dist/extensions/background-tasks.js');
 const shortcutOwnerPath = resolve('tests/fixtures/shortcut-owner.ts');
 const featureToolCollisionsPath = resolve('tests/fixtures/feature-tool-collisions.ts');
 const attributionCopyPath = resolve('tests/fixtures/anthropic-attribution-copy.ts');
-const FEATURE_ENV_KEYS = ['PI_BG_FEATURES', 'PI_BG_DOCK_SHORTCUT'] as const;
+const FEATURE_ENV_KEYS = ['PI_BG_FEATURES', 'PI_BG_DOCK_SHORTCUT', 'PI_BG_FOOTER_DISPLAY'] as const;
 const roots: string[] = [];
 const originalEnv = new Map<string, string | undefined>(
   FEATURE_ENV_KEYS.map((key) => [key, process.env[key]]),
 );
 
 const PROCESS_TOOLS = ['bg_kill', 'bg_logs', 'bg_run', 'bg_status'] as const;
-const PROCESS_COMMANDS = [
-  'bg',
-  'bg-clear',
-  'bg-tasks',
-  'jobs',
-  'kill',
-  'logs',
-  'tasks',
-] as const;
+const PROCESS_COMMANDS = ['bg', 'bg-clear', 'bg-tasks', 'jobs', 'kill', 'logs', 'tasks'] as const;
 const FUSION_TOOLS = [
   'fusion_investigate',
   'fusion_reason',
@@ -70,9 +63,10 @@ function setEnv(key: (typeof FEATURE_ENV_KEYS)[number], value: string | undefine
   else process.env[key] = value;
 }
 
-function configure(features?: string, shortcut?: string): void {
+function configure(features?: string, shortcut?: string, footer?: string): void {
   setEnv('PI_BG_FEATURES', features);
   setEnv('PI_BG_DOCK_SHORTCUT', shortcut);
+  setEnv('PI_BG_FOOTER_DISPLAY', footer);
 }
 
 function sorted(values: Iterable<string>): string[] {
@@ -125,9 +119,7 @@ async function makeRoot(prefix: string): Promise<{ root: string; cwd: string; ag
   return { root, cwd, agentDir };
 }
 
-async function loadPackage(
-  options: { extraPaths?: string[]; paths?: string[] } = {},
-): Promise<{
+async function loadPackage(options: { extraPaths?: string[]; paths?: string[] } = {}): Promise<{
   loader: DefaultResourceLoader;
   result: LoadExtensionsResult;
   cwd: string;
@@ -377,7 +369,12 @@ void describe('C1a feature selection and dock configuration', { concurrency: fal
   });
 
   void it('fails malformed settings before any package registration with bounded diagnostics', async () => {
-    const invalidCases: Array<{ features?: string; shortcut?: string; expected: RegExp }> = [
+    const invalidCases: Array<{
+      features?: string;
+      shortcut?: string;
+      footer?: string;
+      expected: RegExp;
+    }> = [
       { features: '', expected: /PI_BG_FEATURES.*empty/i },
       { features: 'process,', expected: /blank/i },
       { features: 'process, delegate', expected: /whitespace/i },
@@ -387,10 +384,11 @@ void describe('C1a feature selection and dock configuration', { concurrency: fal
       { features: 'process,bg_result', expected: /bg_result.*accepted/i },
       { features: 'PROCESS', expected: /PROCESS.*accepted/i },
       { features: 'process', shortcut: 'shift+up', expected: /PI_BG_DOCK_SHORTCUT.*accepted/i },
+      { features: 'process', footer: 'hidden', expected: /PI_BG_FOOTER_DISPLAY.*accepted/i },
       { features: `process,${'x'.repeat(10_000)}`, expected: /pi_bg_config_invalid/i },
     ];
     for (const testCase of invalidCases) {
-      configure(testCase.features, testCase.shortcut);
+      configure(testCase.features, testCase.shortcut, testCase.footer);
       const { result } = await loadPackage();
       assert.ok(result.errors.length >= 1, `expected load error for ${JSON.stringify(testCase)}`);
       const message = result.errors.map((error) => error.error).join('\n');
@@ -1053,6 +1051,60 @@ void describe('C1a feature selection and dock configuration', { concurrency: fal
     } finally {
       unsubscribe();
       await closeSession(session);
+    }
+  });
+
+  void it('shows only what the footer display selects and leaves hidden tasks unread', async () => {
+    for (const { footer, expected } of [
+      { footer: undefined, expected: 'bg 1 running · 1 done · Shift↓ · /bg-clear' },
+      { footer: 'running', expected: 'bg 1 running · Shift↓' },
+      { footer: 'off', expected: undefined },
+    ] as const) {
+      configure('process', undefined, footer);
+      const { session, eventBus } = await makeSession();
+      let status: string | undefined;
+      const notices: string[] = [];
+      session.extensionRunner.setUIContext({
+        ...session.extensionRunner.getUIContext(),
+        setStatus: (_key, text) => {
+          status = text;
+        },
+        notify: (message) => {
+          notices.push(message);
+        },
+      });
+      const run = (name: string, command: string): Promise<unknown> =>
+        executeTool(session, 'bg_run', {
+          name,
+          command,
+          isAgent: false,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        });
+      const command = async (name: string): Promise<void> => {
+        const registered = session.extensionRunner
+          .getRegisteredCommands()
+          .find((candidate) => candidate.invocationName === name);
+        assert.ok(registered, `/${name} stays registered`);
+        await registered.handler('', session.extensionRunner.createCommandContext());
+      };
+      try {
+        const finished = new Promise<void>((resolve) => {
+          const remove = eventBus.on(BG_TERMINAL_CHANNEL, () => {
+            remove();
+            resolve();
+          });
+        });
+        await run('Footer Done', 'echo done');
+        await finished;
+        await run('Footer Running', `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`);
+        await command('jobs');
+        assert.equal(status, expected, `footer display ${footer ?? 'default'}`);
+        await command('bg-clear');
+        assert.match(notices.at(-1) ?? '', /^Cleared 1 finished background task notice\.$/);
+      } finally {
+        await closeSession(session);
+      }
     }
   });
 

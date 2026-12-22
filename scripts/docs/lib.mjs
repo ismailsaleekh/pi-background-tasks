@@ -476,9 +476,9 @@ function assertImmutableVariantParser(ts, root, rel, cache) {
     }
     returnedKeys.push(property.name.text);
   }
-  if (JSON.stringify(returnedKeys) !== JSON.stringify(['features', 'dockShortcut'])) {
+  if (JSON.stringify(returnedKeys) !== JSON.stringify(['features', 'dockShortcut', 'footerDisplay'])) {
     throw new DocsGateError(
-      `${rel} variant parser must freeze exactly the features and dockShortcut bindings`,
+      `${rel} variant parser must freeze exactly the features, dockShortcut, and footerDisplay bindings`,
     );
   }
 
@@ -1078,6 +1078,18 @@ function collectRegistrationsInFunction(
       ) {
         return true;
       }
+    }
+    // Display-only: one top-level const may copy it, but it can never gate a registration.
+    if (
+      ts.isPropertyAccessExpression(directAccess) &&
+      directAccess.expression === node &&
+      directAccess.name.text === 'footerDisplay' &&
+      ts.isVariableDeclaration(directAccess.parent) &&
+      directAccess.parent.initializer === directAccess &&
+      (directAccess.parent.parent.flags & ts.NodeFlags.Const) !== 0 &&
+      directAccess.parent.parent.parent.parent === fn.body
+    ) {
+      return true;
     }
     let current = node;
     while (current.parent && current.parent !== fn) {

@@ -63,7 +63,7 @@ assert.equal(surfaceById.get('eventbus:background-task-host-v1').default_availab
 assert.equal(docsModel.docs.find((doc) => doc.doc_id === 'INDEX').frontmatter.covers_surfaces.length, 0, 'INDEX must not own public surfaces');
 assert.equal(docsModel.docs.find((doc) => doc.doc_id === 'read-before-edit').frontmatter.covers_sources.length, 0, 'read-before-edit must not own sources');
 const envNames = new Set(codeFacts.environment_variables.map((entry) => entry.name));
-for (const expectedEnv of ['PI_BG_FEATURES', 'PI_BG_DOCK_SHORTCUT', 'PI_BG_SHELL', 'PI_BG_SHELL_PATH', 'PI_BG_DISABLE_PI_TELEMETRY', 'ComSpec', 'SystemRoot', 'WINDIR']) assert.ok(envNames.has(expectedEnv), `missing env extraction for ${expectedEnv}`);
+for (const expectedEnv of ['PI_BG_FEATURES', 'PI_BG_DOCK_SHORTCUT', 'PI_BG_FOOTER_DISPLAY', 'PI_BG_SHELL', 'PI_BG_SHELL_PATH', 'PI_BG_DISABLE_PI_TELEMETRY', 'ComSpec', 'SystemRoot', 'WINDIR']) assert.ok(envNames.has(expectedEnv), `missing env extraction for ${expectedEnv}`);
 assert.ok(!envNames.has('FUSION_CHILD_IDLE_TIMEOUT_MS'), 'fixed timeout constant must not be classified as env');
 const runtimeArtifacts = new Set(codeFacts.runtime_paths_and_artifacts.map((entry) => entry.value));
 for (const expectedArtifact of [
@@ -187,6 +187,25 @@ mustThrow(
   /must not use object spread/,
 );
 const finiteVariantConfig = readFileSync(resolve('src/core/config.ts'), 'utf8');
+const footerDisplayEntry = (statement) => ({
+  entry: 'entry.ts',
+  files: {
+    'entry.ts': `import { parseBackgroundTasksConfig } from './config.js'; export default function x(pi){ const config = parseBackgroundTasksConfig(); ${statement} pi.registerCommand('always', {}); }`,
+    'config.ts': finiteVariantConfig,
+  },
+});
+assertRegistrationFixture(footerDisplayEntry('const footerDisplay = config.footerDisplay;'));
+for (const [name, statement] of [
+  ['mutable footer display copy', 'let footerDisplay = config.footerDisplay;'],
+  ['footer display escape', 'save(config.footerDisplay);'],
+  ['footer display registration gate', "if (config.footerDisplay === 'off') { pi.registerCommand('hidden', {}); }"],
+]) {
+  mustThrow(
+    name,
+    () => assertRegistrationFixture(footerDisplayEntry(statement)),
+    /finite config binding|unrecognized finite variant condition/,
+  );
+}
 assert.deepEqual(
   assertRegistrationFixture({
     entry: 'entry.ts',

@@ -18,6 +18,11 @@ export type PiBackgroundDockShortcut = (typeof PI_BG_DOCK_SHORTCUT_VALUES)[numbe
 
 export const PI_BG_DEFAULT_DOCK_SHORTCUT: PiBackgroundDockShortcut = 'shift+down';
 
+export const PI_BG_FOOTER_DISPLAY_VALUES = Object.freeze(['all', 'running', 'off'] as const);
+export type PiBackgroundFooterDisplay = (typeof PI_BG_FOOTER_DISPLAY_VALUES)[number];
+
+export const PI_BG_DEFAULT_FOOTER_DISPLAY: PiBackgroundFooterDisplay = 'all';
+
 export interface PiBackgroundFeatureSelection {
   readonly process: true;
   readonly delegate: boolean;
@@ -29,6 +34,7 @@ export interface PiBackgroundFeatureSelection {
 export interface PiBackgroundConfig {
   readonly features: PiBackgroundFeatureSelection;
   readonly dockShortcut: PiBackgroundDockShortcut;
+  readonly footerDisplay: PiBackgroundFooterDisplay;
 }
 
 const CONFIG_VALUE_EXCERPT_CHARS = 96;
@@ -94,24 +100,38 @@ function parseFeatures(rawValue: string | undefined): PiBackgroundFeatureSelecti
   });
 }
 
-function parseDockShortcut(rawValue: string | undefined): PiBackgroundDockShortcut {
-  const raw = rawValue ?? PI_BG_DEFAULT_DOCK_SHORTCUT;
-  if (!(PI_BG_DOCK_SHORTCUT_VALUES as readonly string[]).includes(raw)) {
-    invalidConfig(
-      'PI_BG_DOCK_SHORTCUT',
-      `accepted values are exactly ${PI_BG_DOCK_SHORTCUT_VALUES.join(',')}`,
-      raw,
-    );
+/** Parse a setting that accepts exactly one of a few literal values. */
+function parseChoice<Value extends string>(
+  variable: string,
+  rawValue: string | undefined,
+  accepted: readonly Value[],
+  defaultValue: Value,
+): Value {
+  const raw = rawValue ?? defaultValue;
+  const choice = accepted.find((value) => value === raw);
+  if (choice === undefined) {
+    invalidConfig(variable, `accepted values are exactly ${accepted.join(',')}`, raw);
   }
-  return raw as PiBackgroundDockShortcut;
+  return choice;
 }
 
 export function parseBackgroundTasksConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): PiBackgroundConfig {
   const features = parseFeatures(env['PI_BG_FEATURES']);
-  const dockShortcut = parseDockShortcut(env['PI_BG_DOCK_SHORTCUT']);
-  return Object.freeze({ features, dockShortcut });
+  const dockShortcut = parseChoice(
+    'PI_BG_DOCK_SHORTCUT',
+    env['PI_BG_DOCK_SHORTCUT'],
+    PI_BG_DOCK_SHORTCUT_VALUES,
+    PI_BG_DEFAULT_DOCK_SHORTCUT,
+  );
+  const footerDisplay = parseChoice(
+    'PI_BG_FOOTER_DISPLAY',
+    env['PI_BG_FOOTER_DISPLAY'],
+    PI_BG_FOOTER_DISPLAY_VALUES,
+    PI_BG_DEFAULT_FOOTER_DISPLAY,
+  );
+  return Object.freeze({ features, dockShortcut, footerDisplay });
 }
 
 export function dockShortcutFooterHint(shortcut: PiBackgroundDockShortcut): string {

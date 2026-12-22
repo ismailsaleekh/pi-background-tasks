@@ -73,8 +73,9 @@ This generated registry lists production environment-variable references, runtim
 | `PI_BG_DELEGATE_SEED_SHA256` | read, write | `src/core/delegate/launch.ts:355`<br>`src/delegate-child-extension.ts:386` |
 | `PI_BG_DELEGATE_TASK_ID` | read, write | `src/core/delegate/launch.ts:356`<br>`src/delegate-child-extension.ts:387` |
 | `PI_BG_DISABLE_PI_TELEMETRY` | read | `src/core/registry.ts:273` |
-| `PI_BG_DOCK_SHORTCUT` | read | `src/core/config.ts:113` |
-| `PI_BG_FEATURES` | read | `src/core/config.ts:112` |
+| `PI_BG_DOCK_SHORTCUT` | read | `src/core/config.ts:124` |
+| `PI_BG_FEATURES` | read | `src/core/config.ts:121` |
+| `PI_BG_FOOTER_DISPLAY` | read | `src/core/config.ts:130` |
 | `PI_BG_MAX_OUTPUT_BYTES` | read | `src/core/registry.ts:80` |
 | `PI_BG_POSIX_SHELL` | read | `src/core/common.ts:1099` |
 | `PI_BG_POSIX_SHELL_PATH` | read | `src/core/common.ts:1109` |

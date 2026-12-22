@@ -19,6 +19,7 @@ Configuration is read before any package registration on each extension activati
 |---|---|---|
 | `PI_BG_FEATURES` | `process,delegate,fusion,attested,attribution` | A comma-separated set of exact lowercase, unique tokens from `process`, `delegate`, `fusion`, `attested`, `attribution`. Whitespace, blanks, duplicates, unknown values, and omission of mandatory `process` are errors. |
 | `PI_BG_DOCK_SHORTCUT` | `shift+down` | Exactly `shift+down`, `ctrl+alt+b`, or `off`. Only the selected literal key is registered; `off` registers no dock shortcut. |
+| `PI_BG_FOOTER_DISPLAY` | `all` | Exactly `all`, `running`, or `off`. `running` hides finished-task counts and the `/bg-clear` hint; `off` hides the package footer. Display only: notifications, wake-ups, unread state, commands, and the dock are unchanged. |
 
 Capabilities are independent except for the derived result surface:
 

@@ -173,7 +173,16 @@ PI_BG_DOCK_SHORTCUT=ctrl+alt+b pi  # avoid a Shift+Down owner
 PI_BG_DOCK_SHORTCUT=off pi         # use /tasks or /bg-tasks
 ```
 
-Accepted values are exactly `shift+down` (default), `ctrl+alt+b`, and `off`. Invalid settings fail startup with `pi_bg_config_invalid`; they do not silently restore defaults. `/tasks`, `/bg-tasks`, and the separate `Ctrl+Alt+C` clear fallback remain available. These flags select functionality; they do not claim a cold-start performance improvement.
+Accepted values are exactly `shift+down` (default), `ctrl+alt+b`, and `off`.
+
+Keep the footer quiet when several extensions share it:
+
+```bash
+PI_BG_FOOTER_DISPLAY=running pi    # no finished-task counts
+PI_BG_FOOTER_DISPLAY=off pi        # no footer; notifications still arrive
+```
+
+The default is `all`. Invalid settings fail startup with `pi_bg_config_invalid`; they do not silently restore defaults. `/tasks`, `/bg-tasks`, and the separate `Ctrl+Alt+C` clear fallback remain available. These flags select functionality; they do not claim a cold-start performance improvement.
 
 Full contract: [Configuration](docs/operations/configuration.md) and [Shortcuts and dock](docs/reference/shortcuts-and-dock.md).
 
