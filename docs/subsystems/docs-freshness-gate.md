@@ -18,11 +18,11 @@ Every registration-owning function, imported registrar, and supported activation
 <!-- pi-docs:begin name="docs-freshness-gate" generator="scripts/docs/generate.mjs" -->
 - Canonical package version: `2.7.1`
 - Governed markdown docs: 42
-- Public surfaces extracted: 32
-- Public surfaces available by default: 31
+- Public surfaces extracted: 33
+- Public surfaces available by default: 32
 - Finite feature values: `process`, `delegate`, `fusion`, `attested`, `attribution`
 - Finite dock shortcut values: `shift+down`, `ctrl+alt+b`, `off`
-- Governed production sources: 62
+- Governed production sources: 63
 - Tool contracts extracted: 11
 - Schema IDs extracted: 51
 - Environment variable references extracted: 51

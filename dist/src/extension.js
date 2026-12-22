@@ -11,6 +11,7 @@ import { installBackgroundTaskExtensionApi, } from './core/extension-api.js';
 import { installBackgroundTaskHostApi, } from './core/host-api.js';
 import { dockShortcutFooterHint, parseBackgroundTasksConfig } from './core/config.js';
 import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.js';
+import { requestOutputViewer } from './core/output-viewer.js';
 /**
  * Project-local Pi background task manager.
  *
@@ -409,7 +410,9 @@ export default async function backgroundTasksExtension(pi) {
         updateUi(ctx);
         try {
             await ctx.ui.custom((tui, theme, _keybindings, done) => {
+                const openOutput = requestOutputViewer(pi.events);
                 const managerOptions = {
+                    ...(openOutput === undefined ? {} : { openOutput }),
                     getTasks: () => registry.allTasks(),
                     stopTask: async (task) => {
                         await registry.stopTask(registry.resolveTask(task.id), 'user');

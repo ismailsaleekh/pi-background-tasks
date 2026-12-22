@@ -310,6 +310,12 @@ export class BackgroundTasksManager {
                 this.showOutputPathFromUi(task);
             return;
         }
+        if (data === 'o' || data === 'O') {
+            const task = tasks[this.selectedIndex];
+            if (task)
+                void this.openOutputFromUi(task);
+            return;
+        }
         if (data === 'h' || data === 'H') {
             this.showHistory = !this.showHistory;
             this.selectedIndex = 0;
@@ -357,6 +363,10 @@ export class BackgroundTasksManager {
         }
         if ((data === 'c' || data === 'C') && task) {
             this.showOutputPathFromUi(task);
+            return;
+        }
+        if ((data === 'o' || data === 'O') && task) {
+            void this.openOutputFromUi(task);
         }
     }
     currentTasks() {
@@ -469,6 +479,26 @@ export class BackgroundTasksManager {
         this.options.showOutputPath(task);
         this.actionMessage = `Output path shown for ${taskDisplayName(task)}.`;
         this.tui.requestRender();
+    }
+    /** The viewer is another extension's code: its failure is shown here and never reaches Pi. */
+    async openOutputFromUi(task) {
+        const { openOutput } = this.options;
+        if (openOutput === undefined)
+            return;
+        try {
+            await openOutput(task.id);
+            // Reading the output elsewhere counts as seen, like opening the detail view.
+            if (task.status !== 'running')
+                this.options.markSeen(task.id);
+            this.actionMessage = `Opened output of ${taskDisplayName(task)}.`;
+        }
+        catch (error) {
+            this.actionMessage = `Open failed: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        this.tui.requestRender();
+    }
+    openHint() {
+        return this.options.openOutput === undefined ? '' : 'o open · ';
     }
     /** Scroll the detail output window. Scrolling up pauses the live tail; reaching the bottom resumes it. */
     scrollDetail(delta) {
@@ -637,7 +667,7 @@ export class BackgroundTasksManager {
         }
         if (this.actionMessage)
             body.push(this.theme.fg('warning', `  ${this.actionMessage}`));
-        return this.frame('bg tasks focused', subtitle, body, ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`, width);
+        return this.frame('bg tasks focused', subtitle, body, ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · ${this.openHint()}k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`, width);
     }
     renderDetail(width) {
         const task = this.detailTask();
@@ -684,7 +714,7 @@ export class BackgroundTasksManager {
         if (this.actionMessage)
             body.push(this.theme.fg('warning', ` ${this.actionMessage}`));
         const subtitle = `${task.id} · ${task.status === 'running' ? 'live tail refreshes every second' : 'final output'}`;
-        const footer = ` ${this.theme.fg('dim', '↑/↓ scroll · ← list · r refresh · k stop · R rerun · c path · x close')}`;
+        const footer = ` ${this.theme.fg('dim', `↑/↓ scroll · ← list · ${this.openHint()}r refresh · k stop · R rerun · c path · x close`)}`;
         return this.frame(`bg: ${truncateChars(name, 64)}`, subtitle, body, footer, width);
     }
     renderOutputBox(width) {

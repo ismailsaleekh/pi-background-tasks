@@ -1,11 +1,12 @@
 {
   "attestation_state": [
     {
-      "authored_body_sha256": "sha256:ec2c991976059e10c77e67e77c306d34818bf38993bca11bc692ec8d2e82ffcf",
+      "authored_body_sha256": "sha256:80e00e617731399c3bb4f2bf4496acb6cceff2709d3c13d3f5a09c3ecf2db8c1",
       "covers_sources": [
         "src/core/host-api.ts",
         "src/core/host-protocol.ts",
-        "src/core/host-results.ts"
+        "src/core/host-results.ts",
+        "src/core/output-viewer.ts"
       ],
       "doc_id": "api/eventbus-host-v1",
       "rel": "docs/api/eventbus-host-v1.md",
@@ -147,7 +148,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:127ad28dab5d0bdfc40719e125a8cb499eea5a5ab54bdafbdeb898e2659698f9",
+      "authored_body_sha256": "sha256:b4cfc397a0b9e22cfb8a706f836b6deb3e8fda7ee4c6a2741800f16d852a4d53",
       "covers_sources": [
         "extensions/background-tasks.ts",
         "src/core/config.ts",
@@ -197,6 +198,7 @@
     "command:tasks",
     "eventbus:background-task-host-v1",
     "eventbus:background-task-v1",
+    "eventbus:output-viewer-v1",
     "renderer:background-task-notification",
     "renderer:fusion-result",
     "shortcut:ctrl+alt+c",
@@ -232,10 +234,12 @@
       "covers_sources": [
         "src/core/host-api.ts",
         "src/core/host-protocol.ts",
-        "src/core/host-results.ts"
+        "src/core/host-results.ts",
+        "src/core/output-viewer.ts"
       ],
       "covers_surfaces": [
-        "eventbus:background-task-host-v1"
+        "eventbus:background-task-host-v1",
+        "eventbus:output-viewer-v1"
       ],
       "mode": "mixed",
       "rel": "docs/api/eventbus-host-v1.md",
@@ -938,6 +942,7 @@
     "command:tasks",
     "eventbus:background-task-host-v1",
     "eventbus:background-task-v1",
+    "eventbus:output-viewer-v1",
     "renderer:background-task-notification",
     "renderer:fusion-result",
     "shortcut:ctrl+alt+b",
@@ -968,7 +973,7 @@
         "id": "command:bg",
         "kind": "command",
         "name": "bg",
-        "source": "src/extension.ts:742"
+        "source": "src/extension.ts:745"
       },
       {
         "availability": "always",
@@ -977,7 +982,7 @@
         "id": "command:bg-clear",
         "kind": "command",
         "name": "bg-clear",
-        "source": "src/extension.ts:785"
+        "source": "src/extension.ts:788"
       },
       {
         "availability": "always",
@@ -986,7 +991,7 @@
         "id": "command:bg-tasks",
         "kind": "command",
         "name": "bg-tasks",
-        "source": "src/extension.ts:777"
+        "source": "src/extension.ts:780"
       },
       {
         "availability": "feature:attribution",
@@ -1022,7 +1027,7 @@
         "id": "command:jobs",
         "kind": "command",
         "name": "jobs",
-        "source": "src/extension.ts:819"
+        "source": "src/extension.ts:822"
       },
       {
         "availability": "always",
@@ -1031,7 +1036,7 @@
         "id": "command:kill",
         "kind": "command",
         "name": "kill",
-        "source": "src/extension.ts:863"
+        "source": "src/extension.ts:866"
       },
       {
         "availability": "always",
@@ -1040,7 +1045,7 @@
         "id": "command:logs",
         "kind": "command",
         "name": "logs",
-        "source": "src/extension.ts:832"
+        "source": "src/extension.ts:835"
       },
       {
         "availability": "always",
@@ -1049,7 +1054,7 @@
         "id": "command:tasks",
         "kind": "command",
         "name": "tasks",
-        "source": "src/extension.ts:769"
+        "source": "src/extension.ts:772"
       }
     ],
     "eventbus": [
@@ -1098,6 +1103,18 @@
           "status"
         ],
         "source": "src/core/extension-api.ts"
+      },
+      {
+        "availability": "always",
+        "channels": {
+          "request": "pi-background-tasks:output-viewer:v1"
+        },
+        "default_available": true,
+        "id": "eventbus:output-viewer-v1",
+        "kind": "eventbus",
+        "name": "output-viewer-v1",
+        "operations": [],
+        "source": "src/core/output-viewer.ts"
       }
     ],
     "renderer": [
@@ -1107,7 +1124,7 @@
         "id": "renderer:background-task-notification",
         "kind": "renderer",
         "name": "background-task-notification",
-        "source": "src/extension.ts:643"
+        "source": "src/extension.ts:646"
       },
       {
         "availability": "feature:fusion",
@@ -1126,7 +1143,7 @@
         "id": "shortcut:ctrl+alt+b",
         "kind": "shortcut",
         "name": "ctrl+alt+b",
-        "source": "src/extension.ts:803"
+        "source": "src/extension.ts:806"
       },
       {
         "availability": "always",
@@ -1135,7 +1152,7 @@
         "id": "shortcut:ctrl+alt+c",
         "kind": "shortcut",
         "name": "ctrl+alt+c",
-        "source": "src/extension.ts:811"
+        "source": "src/extension.ts:814"
       },
       {
         "availability": "dock:shift+down",
@@ -1144,7 +1161,7 @@
         "id": "shortcut:shift+down",
         "kind": "shortcut",
         "name": "shift+down",
-        "source": "src/extension.ts:794"
+        "source": "src/extension.ts:797"
       }
     ],
     "tool": [
@@ -1261,7 +1278,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1151"
+        "source": "src/extension.ts:1154"
       },
       {
         "availability": "always",
@@ -1297,7 +1314,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1106"
+        "source": "src/extension.ts:1109"
       },
       {
         "availability": "any(feature:delegate,feature:fusion)",
@@ -1392,7 +1409,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:896"
+        "source": "src/extension.ts:899"
       },
       {
         "availability": "feature:attested",
@@ -1455,7 +1472,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1006"
+        "source": "src/extension.ts:1009"
       },
       {
         "availability": "always",
@@ -1481,7 +1498,7 @@
           "required": [],
           "type": "object"
         },
-        "source": "src/extension.ts:1075"
+        "source": "src/extension.ts:1078"
       },
       {
         "availability": "feature:fusion",
@@ -1994,6 +2011,9 @@
     "src/core/lazy-module.ts": [
       "subsystems/delegation"
     ],
+    "src/core/output-viewer.ts": [
+      "api/eventbus-host-v1"
+    ],
     "src/core/pi-launch.ts": [
       "subsystems/child-launch-durability-and-safety"
     ],
@@ -2070,6 +2090,9 @@
     ],
     "eventbus:background-task-v1": [
       "api/eventbus-v1"
+    ],
+    "eventbus:output-viewer-v1": [
+      "api/eventbus-host-v1"
     ],
     "renderer:background-task-notification": [
       "concepts/completion-delivery"

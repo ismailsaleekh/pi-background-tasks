@@ -65,6 +65,8 @@ The panel sizes its own height from the live terminal: at most 90% of the rows, 
 
 The list view supports selection, paging, stop, confirmed stop-all, history toggle, rerun, output path, and close. Rerun is shell-task-only: typed delegate and Fusion tasks fail with guidance to relaunch through their owning tool rather than executing their display command as a shell command. Rerunning an opted survivor preserves `surviveReload:true`, but it is a new execution with a new id/nonce and the current activation's shell policy, timeout, and output cap. The detail view shows task identity, status, runtime, output path, description, task-owned model/context/tokens/tools when reported, command, error, and an output tail.
 
+`o` opens the selected task's output in an external viewer when another extension registered one. `requestOutputViewer` in `src/core/output-viewer.ts` asks for it each time the dock opens, and the dock shows a viewer's failure instead of letting it reach Pi. The integration contract is in [Dock output viewer](../api/eventbus-host-v1.md#dock-output-viewer).
+
 Detail output semantics:
 
 - reads a UI-only tail buffer of 128 KiB;

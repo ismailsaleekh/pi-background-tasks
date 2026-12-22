@@ -116,6 +116,7 @@ SDK/RPC/scripted-provider/package/compatibility coverage asserts exactly four to
 | Dock stop selected | `k` |  |  |  | yes |  |  |  | Component. |
 | Dock stop all | `a`/`K` |  |  |  | yes | yes |  |  | Component and PTY confirmation. |
 | Dock rerun | `R` |  |  |  | yes | yes |  |  | Component plus PTY running/completed/failed/killed rerun paths. |
+| Dock output viewer | `o`, `pi-background-tasks:output-viewer:v1` | yes | yes |  | yes |  |  |  | Unit covers first-viewer-wins and loud late/invalid registration on Pi's real EventBus; component covers both views, the hint, seen state, and a throwing or rejecting viewer staying inside the dock; SDK opens a real dock and receives the real task id. |
 | Dock close | `x`/`Esc`/`q` |  |  |  | yes | yes |  |  | Component + PTY. |
 | Shortcut opens dock | `Shift+Down` |  | registration |  |  | yes |  |  | PTY sends xterm `ESC [ 1 ; 2 B`. |
 | Clear finished notices | `/bg-clear`, optional `Ctrl+Alt+C` fallback |  | yes | yes |  |  |  |  | `/bg-clear` is the canonical terminal-independent path and is advertised while unseen finished tasks exist and the dock is closed. SDK invokes the slash-command handler and verifies fallback shortcut registration; RPC verifies `/bg-clear` clears finished notices. Opening a finished task's detail marks that task seen; merely opening the list or closing the dock does not clear other badges. |

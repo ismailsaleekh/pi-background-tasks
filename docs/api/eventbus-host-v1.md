@@ -4,8 +4,8 @@ audience: maintainer
 mode: mixed
 review_policy: behavioral
 stability: evolving
-covers_surfaces: [eventbus:background-task-host-v1]
-covers_sources: [src/core/host-api.ts, src/core/host-protocol.ts, src/core/host-results.ts]
+covers_surfaces: [eventbus:background-task-host-v1, eventbus:output-viewer-v1]
+covers_sources: [src/core/host-api.ts, src/core/host-protocol.ts, src/core/host-results.ts, src/core/output-viewer.ts]
 ---
 # Host interface EventBus API v1
 
@@ -86,6 +86,23 @@ All task operations take exact task ids; prefixes are never resolved.
 ### Read-only verified results
 
 Results reuse the existing verifiers. Delegate reads call the pure adjudication boundary exported from `src/core/delegate/runner.ts`, never the `evaluateDelegateTerminal` wrapper that writes `outcome.json`. Fusion reads use the manifest-bound readers and never claim the once-only usage accounting, so the first ordinary `bg_result` retrieval still receives usage exactly once. No tool result, message or session entry is produced. The reader module is loaded lazily on the first terminal result read, so process-only startup does not import delegate or Fusion verifiers.
+
+## Dock output viewer
+
+An extension can let the dock open the selected task's output in its own viewer, for example a pager or a terminal tab with full scrollback. The contract is `src/core/output-viewer.ts`, separate from the host request channel:
+
+```ts
+pi.events.on('pi-background-tasks:output-viewer:v1', (request) => {
+  request.register(async (taskId) => {
+    // Resolve the exact id with the host `detail` or `logs` operation, then show the output.
+  });
+});
+```
+
+- The event is emitted each time the dock opens. Call `register` synchronously; the first viewer is used. A late call or a non-function throws into the listener, where Pi logs it as `Event handler error`.
+- `o` in the list or detail view calls the viewer with the selected task id only: no command, path, or registry object. The dock shows the `o open` hint only when a viewer registered; otherwise `o` does nothing.
+- The viewer may return a promise; resolve it once the output is open. A throw or rejection is shown in the dock as `Open failed: ...` and never reaches Pi.
+- The dock stays open and the task keeps running. Opening a finished task's output marks it seen, like opening its detail view.
 
 ## Change feed and lifecycle
 

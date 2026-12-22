@@ -119,6 +119,7 @@ void describe('docs package integration contract', () => {
         'command:tasks',
         'eventbus:background-task-host-v1',
         'eventbus:background-task-v1',
+        'eventbus:output-viewer-v1',
         'renderer:background-task-notification',
         'shortcut:ctrl+alt+c',
         'tool:bg_kill',
@@ -127,7 +128,7 @@ void describe('docs package integration contract', () => {
         'tool:bg_status',
       ].sort(),
     );
-    assert.equal(always.size, 15);
+    assert.equal(always.size, 16);
     const byFeature = new Map<string, ReadonlySet<string>>([
       ['delegate', new Set(['tool:bg_delegate'])],
       [
