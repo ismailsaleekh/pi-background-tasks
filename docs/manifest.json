@@ -37,7 +37,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:29b33aba06223f0af6de3aaa6ff88c4a30c66bcf2fc903364b56d95d05893f47",
+      "authored_body_sha256": "sha256:2104e0367e53175e42bb2262ef870ed6357ea940ba4cea2be12a8f53a8e369dc",
       "covers_sources": [
         "extensions/anthropic-attribution-child.ts",
         "extensions/anthropic-attribution.ts",
@@ -1025,7 +1025,7 @@
         "id": "command:claude-cache",
         "kind": "command",
         "name": "claude-cache",
-        "source": "src/core/anthropic-attribution.ts:3608"
+        "source": "src/core/anthropic-attribution.ts:3475"
       },
       {
         "availability": "feature:fusion",

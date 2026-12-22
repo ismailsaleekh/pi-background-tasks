@@ -67,6 +67,9 @@ const PI_0_99_SYSTEM_PROMPT = [
   '</docs>',
 ].join('\n');
 
+// Pi model metadata marks every adaptive-thinking Claude model this way.
+const PI_ADAPTIVE_COMPAT = { forceAdaptiveThinking: true } as const;
+
 const ADAPTIVE_200K_SUBSCRIPTION_BETA = [
   'claude-code-20250219',
   'oauth-2025-04-20',
@@ -182,6 +185,7 @@ void describe('global Anthropic attribution extension', () => {
             id: modelId,
             maxTokens: 128_000,
             reasoning: true,
+            compat: PI_ADAPTIVE_COMPAT,
           },
           { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
           { reasoning },
@@ -196,7 +200,11 @@ void describe('global Anthropic attribution extension', () => {
   }
 
   void it('resolves Sonnet 5.5 to the adaptive 200K subscription policy', () => {
-    const policy = resolveClaudeCodeModelPolicy({ provider: 'anthropic', id: 'claude-sonnet-5-5' });
+    const policy = resolveClaudeCodeModelPolicy({
+      provider: 'anthropic',
+      id: 'claude-sonnet-5-5',
+      compat: PI_ADAPTIVE_COMPAT,
+    });
     assert.deepEqual(policy, {
       modelId: 'claude-sonnet-5-5',
       beta: ADAPTIVE_200K_SUBSCRIPTION_BETA,
@@ -206,13 +214,54 @@ void describe('global Anthropic attribution extension', () => {
       supportsCacheDiagnostics: false,
     });
     assert.deepEqual(
-      { ...resolveClaudeCodeModelPolicy({ id: 'anthropic/claude-sonnet-5-5' }), modelId: 'x' },
-      { ...resolveClaudeCodeModelPolicy({ id: 'claude-opus-5-5' }), modelId: 'x' },
+      {
+        ...resolveClaudeCodeModelPolicy({
+          id: 'anthropic/claude-sonnet-5-5',
+          compat: PI_ADAPTIVE_COMPAT,
+        }),
+        modelId: 'x',
+      },
+      {
+        ...resolveClaudeCodeModelPolicy({ id: 'claude-opus-5-5', compat: PI_ADAPTIVE_COMPAT }),
+        modelId: 'x',
+      },
     );
-    assert.throws(
-      () => resolveClaudeCodeModelPolicy({ id: 'claude-sonnet-5-6' }),
-      /no Claude Code model policy for claude-sonnet-5-6/,
+  });
+
+  void it('resolves Claude models this build has never seen from Pi model metadata', () => {
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-7']) {
+      const policy = resolveClaudeCodeModelPolicy({
+        provider: 'anthropic',
+        id,
+        compat: PI_ADAPTIVE_COMPAT,
+      });
+      assert.equal(policy.modelId, id);
+      assert.equal(policy.beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
+      assert.equal(policy.thinkingPolicy, 'adaptive-effort');
+      assert.equal(policy.contextWindow, 200_000);
+      assert.equal(policy.enforcesThinkingPrefixBinding, false);
+    }
+    // Without Pi's adaptive flag a model keeps the legacy fixed-budget profile, as in Pi itself.
+    const legacy = resolveClaudeCodeModelPolicy({ provider: 'anthropic', id: 'claude-haiku-4-5' });
+    assert.equal(legacy.thinkingPolicy, 'fixed-budget');
+    assert.equal(legacy.beta.split(',').includes('mid-conversation-system-2026-04-07'), false);
+    assert.equal(
+      resolveClaudeCodeModelPolicy({ id: 'claude-sonnet-9-9' }).thinkingPolicy,
+      'fixed-budget',
     );
+  });
+
+  void it('applies the Fable thinking-prefix binding to Fable 5.1 and every later Fable', () => {
+    const binding = resolveClaudeCodeModelPolicy({ id: 'claude-fable-5-1' });
+    for (const id of ['claude-fable-5-3', 'claude-fable-6', 'claude-fable-6-1']) {
+      assert.deepEqual(
+        { ...resolveClaudeCodeModelPolicy({ id, compat: PI_ADAPTIVE_COMPAT }), modelId: 'x' },
+        { ...binding, modelId: 'x' },
+      );
+    }
+    const fable5 = resolveClaudeCodeModelPolicy({ id: 'claude-fable-5', compat: PI_ADAPTIVE_COMPAT });
+    assert.equal(fable5.enforcesThinkingPrefixBinding, false);
+    assert.equal(fable5.beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
   });
 
   void it('resolves Fable 5.2 to the same thinking-binding policy as Fable 5.1', () => {
@@ -264,6 +313,7 @@ void describe('global Anthropic attribution extension', () => {
           baseUrl: 'https://api.anthropic.com',
           maxTokens: 128_000,
           reasoning: true,
+          compat: PI_ADAPTIVE_COMPAT,
         },
         { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
         { apiKey: 'sk-ant-oat-test', sessionId, reasoning: 'max' },
