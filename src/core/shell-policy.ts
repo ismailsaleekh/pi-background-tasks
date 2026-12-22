@@ -117,8 +117,34 @@ function upsertShellPolicySections(
 }
 
 /**
+ * Lines added to `bg_run`'s promptGuidelines. Pi renders those inside its default structured
+ * prompt, which is built once and stays byte-identical across turns, so the provider prompt
+ * cache survives a turn started by a completion notification (PR #38).
+ */
+export function shellPolicyPromptGuidelines(policy: ShellPolicySnapshot): string[] {
+  return shellPolicyGuidance(policy).split('\n');
+}
+
+/** The two Pi prompt options that decide whether Pi renders tool promptGuidelines. */
+interface PromptOverrideOptions {
+  readonly customPrompt?: unknown;
+  readonly forceSystemPrompt?: unknown;
+}
+
+/**
+ * True when Pi builds its default prompt from these options: then bg_run's promptGuidelines
+ * already carry the shell guidance. Pi skips promptGuidelines for a customPrompt and replaces
+ * the whole prompt with forceSystemPrompt; both are handled by the before_agent_start hook.
+ */
+function rendersToolGuidelines(options: PromptOverrideOptions): boolean {
+  return options.customPrompt === undefined && options.forceSystemPrompt === undefined;
+}
+
+/**
  * Preserve Pi's chained string/structured-section contracts and OMP's string[]
  * contract. Optional structured state is inspected only for string prompts.
+ * Pi's default prompt is left untouched: bg_run's promptGuidelines carry the
+ * guidance there (see {@link shellPolicyPromptGuidelines}).
  */
 export function applyShellPolicyGuidance(
   event: ShellPolicyPromptEvent & { readonly systemPrompt: string },
@@ -146,12 +172,15 @@ export function applyShellPolicyGuidance(
   if (options !== undefined && options !== null) {
     if (!promptObject(options)) throw unsupportedPrompt('systemPromptOptions');
     const sections = options['sections'];
-    if (sections !== undefined && sections !== null) {
-      if (!promptObject(sections)) throw unsupportedPrompt('systemPromptOptions.sections');
-      const forced = options['forceSystemPrompt'];
-      if (forced !== undefined && typeof forced !== 'string') {
-        throw unsupportedPrompt('systemPromptOptions.forceSystemPrompt');
-      }
+    if (sections !== undefined && sections !== null && !promptObject(sections)) {
+      throw unsupportedPrompt('systemPromptOptions.sections');
+    }
+    const forced = options['forceSystemPrompt'];
+    if (forced !== undefined && typeof forced !== 'string') {
+      throw unsupportedPrompt('systemPromptOptions.forceSystemPrompt');
+    }
+    if (rendersToolGuidelines(options)) return undefined;
+    if (promptObject(sections)) {
       // Validate before mutating host-owned sections. Preserve the existing Pi
       // mutation contract, including forced prompts that hide structured sections.
       sections[SHELL_POLICY_SECTION] = shellPolicyGuidance(policy);

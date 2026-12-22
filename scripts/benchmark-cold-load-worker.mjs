@@ -142,7 +142,6 @@ if (
 
 process.env.PI_BG_FEATURES = args.scenario === 'delegate-first' ? 'process,delegate' : 'process,fusion';
 process.env.PI_BG_DOCK_SHORTCUT = 'off';
-process.env.PI_BG_DISABLE_UPDATE_CHECK = '1';
 process.env.PI_BG_FUSION_TEST_KEY = 'bench-key';
 
 const { loader, settingsManager, eventBus } = await makeLoader([backgroundPath]);

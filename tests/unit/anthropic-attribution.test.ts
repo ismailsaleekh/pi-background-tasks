@@ -67,6 +67,9 @@ const PI_0_99_SYSTEM_PROMPT = [
   '</docs>',
 ].join('\n');
 
+// Pi model metadata marks every adaptive-thinking Claude model this way.
+const PI_ADAPTIVE_COMPAT = { forceAdaptiveThinking: true } as const;
+
 const ADAPTIVE_200K_SUBSCRIPTION_BETA = [
   'claude-code-20250219',
   'oauth-2025-04-20',
@@ -86,6 +89,22 @@ function completedSse(id: string): Response {
   const events = [
     { type: 'message_start', message: { id, usage: {} } },
     { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} },
+    { type: 'message_stop' },
+  ];
+  return new Response(
+    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  );
+}
+
+/** One streamed text block, then the given terminal message_delta. */
+function partialTextSse(id: string, delta: JsonObject): Response {
+  const events = [
+    { type: 'message_start', message: { id, usage: {} } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'partial' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta, usage: {} },
     { type: 'message_stop' },
   ];
   return new Response(
@@ -182,6 +201,7 @@ void describe('global Anthropic attribution extension', () => {
             id: modelId,
             maxTokens: 128_000,
             reasoning: true,
+            compat: PI_ADAPTIVE_COMPAT,
           },
           { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
           { reasoning },
@@ -196,7 +216,11 @@ void describe('global Anthropic attribution extension', () => {
   }
 
   void it('resolves Sonnet 5.5 to the adaptive 200K subscription policy', () => {
-    const policy = resolveClaudeCodeModelPolicy({ provider: 'anthropic', id: 'claude-sonnet-5-5' });
+    const policy = resolveClaudeCodeModelPolicy({
+      provider: 'anthropic',
+      id: 'claude-sonnet-5-5',
+      compat: PI_ADAPTIVE_COMPAT,
+    });
     assert.deepEqual(policy, {
       modelId: 'claude-sonnet-5-5',
       beta: ADAPTIVE_200K_SUBSCRIPTION_BETA,
@@ -206,13 +230,62 @@ void describe('global Anthropic attribution extension', () => {
       supportsCacheDiagnostics: false,
     });
     assert.deepEqual(
-      { ...resolveClaudeCodeModelPolicy({ id: 'anthropic/claude-sonnet-5-5' }), modelId: 'x' },
-      { ...resolveClaudeCodeModelPolicy({ id: 'claude-opus-5-5' }), modelId: 'x' },
+      {
+        ...resolveClaudeCodeModelPolicy({
+          id: 'anthropic/claude-sonnet-5-5',
+          compat: PI_ADAPTIVE_COMPAT,
+        }),
+        modelId: 'x',
+      },
+      {
+        ...resolveClaudeCodeModelPolicy({ id: 'claude-opus-5-5', compat: PI_ADAPTIVE_COMPAT }),
+        modelId: 'x',
+      },
     );
-    assert.throws(
-      () => resolveClaudeCodeModelPolicy({ id: 'claude-sonnet-5-6' }),
-      /no Claude Code model policy for claude-sonnet-5-6/,
+  });
+
+  void it('resolves Claude models this build has never seen from Pi model metadata', () => {
+    for (const id of [
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+      'claude-opus-7',
+    ]) {
+      const policy = resolveClaudeCodeModelPolicy({
+        provider: 'anthropic',
+        id,
+        compat: PI_ADAPTIVE_COMPAT,
+      });
+      assert.equal(policy.modelId, id);
+      assert.equal(policy.beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
+      assert.equal(policy.thinkingPolicy, 'adaptive-effort');
+      assert.equal(policy.contextWindow, 200_000);
+      assert.equal(policy.enforcesThinkingPrefixBinding, false);
+    }
+    // Without Pi's adaptive flag a model keeps the legacy fixed-budget profile, as in Pi itself.
+    const legacy = resolveClaudeCodeModelPolicy({ provider: 'anthropic', id: 'claude-haiku-4-5' });
+    assert.equal(legacy.thinkingPolicy, 'fixed-budget');
+    assert.equal(legacy.beta.split(',').includes('mid-conversation-system-2026-04-07'), false);
+    assert.equal(
+      resolveClaudeCodeModelPolicy({ id: 'claude-sonnet-9-9' }).thinkingPolicy,
+      'fixed-budget',
     );
+  });
+
+  void it('applies the Fable thinking-prefix binding to Fable 5.1 and every later Fable', () => {
+    const binding = resolveClaudeCodeModelPolicy({ id: 'claude-fable-5-1' });
+    for (const id of ['claude-fable-5-3', 'claude-fable-6', 'claude-fable-6-1']) {
+      assert.deepEqual(
+        { ...resolveClaudeCodeModelPolicy({ id, compat: PI_ADAPTIVE_COMPAT }), modelId: 'x' },
+        { ...binding, modelId: 'x' },
+      );
+    }
+    const fable5 = resolveClaudeCodeModelPolicy({
+      id: 'claude-fable-5',
+      compat: PI_ADAPTIVE_COMPAT,
+    });
+    assert.equal(fable5.enforcesThinkingPrefixBinding, false);
+    assert.equal(fable5.beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
   });
 
   void it('resolves Fable 5.2 to the same thinking-binding policy as Fable 5.1', () => {
@@ -264,6 +337,7 @@ void describe('global Anthropic attribution extension', () => {
           baseUrl: 'https://api.anthropic.com',
           maxTokens: 128_000,
           reasoning: true,
+          compat: PI_ADAPTIVE_COMPAT,
         },
         { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
         { apiKey: 'sk-ant-oat-test', sessionId, reasoning: 'max' },
@@ -276,6 +350,61 @@ void describe('global Anthropic attribution extension', () => {
       assert.deepEqual(captured['output_config'], { effort: 'max' });
       assert.equal(captured['diagnostics'], undefined);
       assert.equal(beta, ADAPTIVE_200K_SUBSCRIPTION_BETA);
+    });
+  }
+
+  for (const { name, delta, stopReason, errorMessage } of [
+    {
+      name: 'a refusal with an explanation',
+      delta: {
+        stop_reason: 'refusal',
+        stop_details: { type: 'refusal', explanation: 'Policy text.' },
+      },
+      stopReason: 'error',
+      errorMessage: 'Claude declined the request (stop_reason "refusal"): Policy text.',
+    },
+    {
+      name: 'a refusal without an explanation',
+      delta: { stop_reason: 'refusal' },
+      stopReason: 'error',
+      errorMessage: 'Claude declined the request (stop_reason "refusal").',
+    },
+    {
+      name: 'an unknown stop reason',
+      delta: { stop_reason: 'some_future_reason' },
+      stopReason: 'error',
+      errorMessage: 'Claude ended the response with stop_reason "some_future_reason".',
+    },
+    {
+      name: 'a context-window stop',
+      delta: { stop_reason: 'model_context_window_exceeded' },
+      stopReason: 'length',
+      errorMessage: undefined,
+    },
+  ] as const) {
+    void it(`ends ${name} as ${stopReason} and keeps the partial reply`, async (t) => {
+      t.mock.method(globalThis, 'fetch', () =>
+        Promise.resolve(partialTextSse(`msg_${delta.stop_reason}`, delta)),
+      );
+      const result = await streamAnthropicViaBetaMessages(
+        {
+          provider: 'anthropic',
+          api: 'anthropic-messages',
+          id: 'claude-sonnet-4-5',
+          baseUrl: 'https://api.anthropic.com',
+          maxTokens: 64_000,
+          reasoning: true,
+        },
+        { messages: [{ role: 'user', content: 'Research the assigned topic.' }] },
+        { apiKey: 'sk-ant-oat-test', sessionId: '11111111-2222-4333-8444-555555555555' },
+        { loadAccount: () => ATTRIBUTION_ACCOUNT },
+      ).result();
+      assert.equal(result.stopReason, stopReason, result.errorMessage);
+      assert.equal(result.errorMessage, errorMessage);
+      assert.deepEqual(
+        result.content.map((block) => (block['type'] === 'text' ? block['text'] : block['type'])),
+        ['partial'],
+      );
     });
   }
 

@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import {
   isJsonObject,
+  isSuccessfulExit,
   parseJsonText,
   snapshot,
   type BgTask,
@@ -1404,7 +1405,7 @@ export function createReloadableShellExecutionV1(
           'pi_bg_reload_handoff_expired: reload shell execution was not claimed before its handoff deadline',
       };
     }
-    if ((code ?? 0) === 0) return { status: 'completed' };
+    if (isSuccessfulExit(code, signal)) return { status: 'completed' };
     return {
       status: 'failed',
       error: `Exited with code ${code === null ? 'null' : String(code)}${signal ? ` (${signal})` : ''}`,
