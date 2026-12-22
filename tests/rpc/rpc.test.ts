@@ -243,16 +243,7 @@ void describe('rpc', () => {
       const c = await rpc.send({ type: 'get_commands' });
       assert.equal(field(c, 'success'), true);
       const names = commandNames(c);
-      for (const name of [
-        'bg',
-        'jobs',
-        'logs',
-        'kill',
-        'tasks',
-        'bg-tasks',
-        'bg-clear',
-        'bg-update',
-      ])
+      for (const name of ['bg', 'jobs', 'logs', 'kill', 'tasks', 'bg-tasks', 'bg-clear'])
         assert.ok(names.includes(name), name);
       await rpc.prompt(
         `/bg --name "RPC Echo" ${await writeExactlyScript(cwd, 'rpc-echo', 'rpc-ok')}`,
@@ -313,18 +304,6 @@ void describe('rpc', () => {
       await rpc.wait(notifyWith(/Showing tail 1 B|Full output/));
       await rpc.prompt('/logs b 10');
       await rpc.wait(notifyWith(/Background logs error:[\s\S]*Ambiguous task ID prefix/));
-    });
-  });
-
-  void it('prints non-installing /bg-update instructions offline', async () => {
-    await withRpc(async (rpc) => {
-      const response = await rpc.prompt('/bg-update');
-      assert.equal(field(response, 'success'), true);
-      await rpc.wait(
-        notifyWith(
-          /pi install npm:pi-background-tasks@latest[\s\S]*does not install or self-update/,
-        ),
-      );
     });
   });
 

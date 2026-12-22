@@ -3310,7 +3310,6 @@ function applyGeneratedRegionsToDoc(doc, codeFacts, coverage, docsModel, attesta
       const byDoc = {
         'docs/commands/bg.md': ['bg'],
         'docs/commands/bg-clear.md': ['bg-clear'],
-        'docs/commands/bg-update.md': ['bg-update'],
         'docs/commands/claude-cache.md': ['claude-cache'],
         'docs/commands/fusion.md': ['fusion'],
         'docs/commands/fusion-models.md': ['fusion-models'],
