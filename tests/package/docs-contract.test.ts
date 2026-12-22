@@ -113,7 +113,6 @@ void describe('docs package integration contract', () => {
         'command:bg',
         'command:bg-clear',
         'command:bg-tasks',
-        'command:bg-update',
         'command:jobs',
         'command:kill',
         'command:logs',
@@ -128,7 +127,7 @@ void describe('docs package integration contract', () => {
         'tool:bg_status',
       ].sort(),
     );
-    assert.equal(always.size, 16);
+    assert.equal(always.size, 15);
     const byFeature = new Map<string, ReadonlySet<string>>([
       ['delegate', new Set(['tool:bg_delegate'])],
       [

@@ -45,14 +45,10 @@ function verifyTypeBoxPeerPosture(): void {
     );
   }
   for (const key of ['@earendil-works/pi-coding-agent', '@earendil-works/pi-tui']) {
-    const range = peers[key];
-    if (typeof range !== 'string') {
-      throw new Error(`${key} peer range must be a string, saw ${String(range)}`);
-    }
-    for (const version of requiredVersions) {
-      if (!range.includes(version)) {
-        throw new Error(`${key} peer range must declare Pi ${version} support, saw ${range}`);
-      }
+    if (peers[key] !== '*') {
+      throw new Error(
+        `${key} must be declared as a host-provided "*" peer, saw ${String(peers[key])}`,
+      );
     }
   }
   const deps = manifest['dependencies'];

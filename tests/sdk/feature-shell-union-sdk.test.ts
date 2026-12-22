@@ -52,7 +52,6 @@ const PROCESS_COMMANDS = [
   'bg',
   'bg-clear',
   'bg-tasks',
-  'bg-update',
   'jobs',
   'kill',
   'logs',
@@ -92,6 +91,7 @@ interface ProviderObservation {
   readonly guidance: JsonObject | undefined;
   readonly peerGuidanceCount: number;
   readonly shellGuidanceCount: number;
+  readonly shellBlockCount: number;
   readonly toolNames: string[];
 }
 
@@ -211,7 +211,8 @@ function unionPeerAndProviderExtension(
         observations.push({
           guidance: guidanceFrom(prompt),
           peerGuidanceCount: prompt.split(PEER_GUIDANCE).length - 1,
-          shellGuidanceCount: prompt.split('<pi_background_shell_policy>').length - 1,
+          shellGuidanceCount: prompt.split('with the activation shell policy').length - 1,
+          shellBlockCount: prompt.split('<pi_background_shell_policy>').length - 1,
           toolNames: sorted(context.tools?.map((tool) => tool.name) ?? []),
         });
         return stoppedStream();
@@ -339,6 +340,9 @@ async function exerciseActivation(options: {
     args: ['-c', '<command>'],
   });
   assert.equal(observed[0]?.shellGuidanceCount, 1);
+  // PR #38: Pi's default prompt carries the guidance through bg_run's promptGuidelines, which
+  // stay byte-stable across turns, never through a per-run before_agent_start block.
+  assert.equal(observed[0]?.shellBlockCount, 0);
   assert.equal(observed[0]?.peerGuidanceCount, 1);
   assert.deepEqual(observed[0]?.toolNames, sorted(options.expectedTools));
 
