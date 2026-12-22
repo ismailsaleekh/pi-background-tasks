@@ -5,12 +5,12 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { existsSync } from 'node:fs';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
 import {
   ModelRuntime,
   createAgentSession,
   createEventBus,
   DefaultResourceLoader,
+  initTheme,
   ModelRegistry,
   SessionManager,
   SettingsManager,
@@ -32,7 +32,6 @@ import {
   type BackgroundTaskExtensionResponse,
   type BackgroundTaskExtensionTerminal,
 } from '../../src/core/extension-api.js';
-import { parsePackageInfo } from '../../src/core/update-check.js';
 import backgroundTasksExtension from '../../src/extension.js';
 
 const extensionPath = resolve('extensions/background-tasks.ts');
@@ -430,53 +429,6 @@ function makeStatusUi(
   };
 }
 
-async function startRegistry(
-  payload: string,
-  status = 200,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((_req, res) => {
-    res.writeHead(status, { 'content-type': 'application/json' });
-    res.end(payload);
-  });
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => {
-      resolve();
-    });
-  });
-  const address = server.address();
-  assert.ok(
-    address !== null && typeof address === 'object',
-    'registry server must report an address',
-  );
-  return {
-    url: `http://127.0.0.1:${String(address.port)}`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      }),
-  };
-}
-
-async function renderFooterViaJobs(session: AgentSession): Promise<void> {
-  const jobs = session.extensionRunner
-    .getRegisteredCommands()
-    .find((cmd) => cmd.invocationName === 'jobs');
-  assert.ok(jobs);
-  await jobs.handler('', session.extensionRunner.createCommandContext());
-}
-
-const UPDATE_ENV_KEYS = ['PI_OFFLINE', 'PI_BG_DISABLE_UPDATE_CHECK', 'PI_BG_REGISTRY_URL'] as const;
-
-type EnvOverrides = Record<string, string>;
-
-interface SettledFooterOptions {
-  env: EnvOverrides;
-  registryPayload: string;
-  registryStatus?: number;
-}
-
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -500,41 +452,6 @@ function restoreEnvValue(key: string, value: string | undefined): void {
   process.env[key] = value;
 }
 
-async function settledFooter(
-  options: SettledFooterOptions,
-): Promise<{ status: string | undefined; threw: boolean }> {
-  const saved = new Map<string, string | undefined>();
-  for (const key of UPDATE_ENV_KEYS) {
-    saved.set(key, process.env[key]);
-    restoreEnvValue(key, undefined);
-  }
-  for (const [key, value] of Object.entries(options.env)) process.env[key] = value;
-  const registry = await startRegistry(options.registryPayload, options.registryStatus);
-  process.env['PI_BG_REGISTRY_URL'] = registry.url;
-  const { session } = await harness();
-  const statuses: Array<string | undefined> = [];
-  const notifications: UiNotification[] = [];
-  session.extensionRunner.setUIContext(
-    makeStatusUi(session.extensionRunner.getUIContext(), statuses, notifications),
-  );
-  let threw = false;
-  try {
-    await session.extensionRunner.emit({ type: 'session_start', reason: 'startup' });
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await renderFooterViaJobs(session);
-  } catch {
-    threw = true;
-  } finally {
-    await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
-    session.dispose();
-    await registry.close();
-    for (const key of UPDATE_ENV_KEYS) {
-      restoreEnvValue(key, saved.get(key));
-    }
-  }
-  return { status: statuses.at(-1), threw };
-}
-
 void describe('sdk', () => {
   void it('registers commands, tools, shortcuts, renderers, and runs with output and metadata files', async () => {
     const { session, cwd } = await harness();
@@ -554,16 +471,7 @@ void describe('sdk', () => {
       const isAgentSchema = isJsonObject(properties) ? properties['isAgent'] : bgRunParams;
       assert.match(JSON.stringify(isAgentSchema), /LLM\/agent/);
       const cmds = session.extensionRunner.getRegisteredCommands().map((c) => c.invocationName);
-      for (const cmd of [
-        'bg',
-        'jobs',
-        'logs',
-        'kill',
-        'tasks',
-        'bg-tasks',
-        'bg-clear',
-        'bg-update',
-      ])
+      for (const cmd of ['bg', 'jobs', 'logs', 'kill', 'tasks', 'bg-tasks', 'bg-clear'])
         assert.ok(cmds.includes(cmd), cmd);
       assert.ok(session.extensionRunner.getMessageRenderer('background-task-notification'));
       const shortcuts = session.extensionRunner.getShortcuts({});
@@ -1514,7 +1422,7 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
       });
       await wait(session, taskFromResult(done).id);
       await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.match(statuses.at(-1) ?? '', /bg 1 done · Shift↓ · \/bg-clear/);
+      assert.equal(statuses.at(-1), 'bg 1 done · Shift↓ · /bg-clear');
 
       const shortcuts = session.extensionRunner.getShortcuts({});
       assert.ok(shortcuts.has('ctrl+alt+c'));
@@ -1550,6 +1458,31 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
     } finally {
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
       session.dispose();
+    }
+  });
+
+  void it('styles the footer with the theme accent only where Pi has an active theme', async () => {
+    initTheme('dark');
+    for (const mode of ['tui', 'rpc'] as const) {
+      const { session } = await harness();
+      const statuses: Array<string | undefined> = [];
+      const ui = makeStatusUi(session.extensionRunner.getUIContext(), statuses, []);
+      session.extensionRunner.setUIContext(ui, mode);
+      try {
+        const running = await exec(session, 'bg_run', {
+          isAgent: false,
+          name: 'Footer Theme',
+          command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        });
+        const text = 'bg 1 running · Shift↓';
+        assert.equal(statuses.at(-1), mode === 'tui' ? ui.theme.fg('accent', text) : text, mode);
+        await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
+      } finally {
+        await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+        session.dispose();
+      }
     }
   });
 
@@ -1619,6 +1552,52 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
       session.dispose();
     }
   });
+
+  // #36: Pi invalidates a captured context on session replacement or reload; the footer
+  // refresh must drop that silently while still reporting genuine UI failures.
+  for (const { name, staleMessage, expectLog } of [
+    {
+      name: 'drops a stale-context footer refresh silently',
+      staleMessage: undefined,
+      expectLog: false,
+    },
+    {
+      name: 'still reports a genuine footer refresh failure',
+      staleMessage: 'renderer crashed',
+      expectLog: true,
+    },
+  ] as const) {
+    void it(name, async (t) => {
+      const { session } = await harness();
+      const statuses: Array<string | undefined> = [];
+      session.extensionRunner.setUIContext(
+        makeStatusUi(session.extensionRunner.getUIContext(), statuses, []),
+      );
+      const logged: string[] = [];
+      t.mock.method(console, 'error', (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      });
+      try {
+        await session.extensionRunner.emit({ type: 'session_start', reason: 'startup' });
+        const running = await exec(session, 'bg_run', {
+          isAgent: false,
+          name: 'Stale Footer',
+          command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        });
+        session.extensionRunner.invalidate(staleMessage);
+        // The footer refreshes on its one-second status tick through the captured context.
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        const failures = logged.filter((line) => line.includes('UI update failed'));
+        assert.equal(failures.length > 0, expectLog, JSON.stringify(logged));
+        await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
+      } finally {
+        await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+        session.dispose();
+      }
+    });
+  }
 
   void it('uses bg_run prepareArguments for legacy calls without names', async () => {
     const { session } = await harness();
@@ -1705,101 +1684,5 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
     assert.equal(firstTask(s2).status, 'killed');
     assert.match(firstTask(s1).error ?? '', /shutdown/);
     session.dispose();
-  });
-
-  void it('surfaces an update-available footer segment and registers a non-installing /bg-update command', async () => {
-    const saved = new Map<string, string | undefined>();
-    for (const key of UPDATE_ENV_KEYS) {
-      saved.set(key, process.env[key]);
-      restoreEnvValue(key, undefined);
-    }
-    const registry = await startRegistry(
-      JSON.stringify({ name: 'pi-background-tasks', version: '999.0.0' }),
-    );
-    process.env['PI_BG_REGISTRY_URL'] = registry.url;
-    const { session } = await harness();
-    const statuses: Array<string | undefined> = [];
-    const notifications: UiNotification[] = [];
-    session.extensionRunner.setUIContext(
-      makeStatusUi(session.extensionRunner.getUIContext(), statuses, notifications),
-    );
-    try {
-      const commands = session.extensionRunner
-        .getRegisteredCommands()
-        .map((cmd) => cmd.invocationName);
-      assert.ok(commands.includes('bg-update'), 'bg-update command must be registered');
-
-      await session.extensionRunner.emit({ type: 'session_start', reason: 'startup' });
-      let footer: string | undefined;
-      for (let i = 0; i < 50; i++) {
-        await renderFooterViaJobs(session);
-        footer = statuses.at(-1);
-        if (footer?.includes('⬆ v999.0.0 /bg-update')) break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      assert.match(footer ?? '', /bg \u2b06 v999\.0\.0 \/bg-update/);
-
-      // Append-to-active-footer path: segment trails the running/entry-hint status.
-      const running = await exec(session, 'bg_run', {
-        isAgent: false,
-        name: 'Update Footer Running',
-        command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
-        notifyOnCompletion: false,
-        triggerOnCompletion: false,
-      });
-      await renderFooterViaJobs(session);
-      assert.match(statuses.at(-1) ?? '', /bg 1 running · Shift↓ · \u2b06 v999\.0\.0 \/bg-update/);
-      await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
-
-      const updateCommand = session.extensionRunner
-        .getRegisteredCommands()
-        .find((cmd) => cmd.invocationName === 'bg-update');
-      assert.ok(updateCommand);
-      await updateCommand.handler('', session.extensionRunner.createCommandContext());
-      const message = notifications.at(-1)?.message ?? '';
-      assert.match(message, /pi install npm:pi-background-tasks@latest/);
-      assert.match(message, /pi install npm:pi-background-tasks@999\.0\.0/);
-      assert.match(message, /pi install git:github\.com\/ismailsaleekh\/pi-background-tasks@main/);
-      assert.match(message, /first verify the tag exists/);
-      assert.doesNotMatch(message, /pi-background-tasks@v999\.0\.0/);
-      assert.match(message, /999\.0\.0 is the latest published version/);
-      assert.match(message, /does not install or self-update/);
-    } finally {
-      await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
-      session.dispose();
-      await registry.close();
-      for (const [key, value] of saved) {
-        restoreEnvValue(key, value);
-      }
-    }
-  });
-
-  void it('shows no update segment when opted out, offline, already current, or the registry fails, and never throws', async () => {
-    const newer = JSON.stringify({ version: '999.0.0' });
-    const disabled = await settledFooter({
-      env: { PI_BG_DISABLE_UPDATE_CHECK: '1' },
-      registryPayload: newer,
-    });
-    assert.equal(disabled.threw, false);
-    assert.doesNotMatch(disabled.status ?? '', /bg-update/);
-
-    const offline = await settledFooter({ env: { PI_OFFLINE: '1' }, registryPayload: newer });
-    assert.equal(offline.threw, false);
-    assert.doesNotMatch(offline.status ?? '', /bg-update/);
-
-    const packageInfoPayload = parseJsonText(
-      await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
-    );
-    const currentVersion = parsePackageInfo(packageInfoPayload).version ?? '0.0.0';
-    const current = await settledFooter({
-      env: {},
-      registryPayload: JSON.stringify({ version: currentVersion }),
-    });
-    assert.equal(current.threw, false);
-    assert.doesNotMatch(current.status ?? '', /bg-update/);
-
-    const failure = await settledFooter({ env: {}, registryPayload: '{}', registryStatus: 500 });
-    assert.equal(failure.threw, false);
-    assert.doesNotMatch(failure.status ?? '', /bg-update/);
   });
 });

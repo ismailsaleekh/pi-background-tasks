@@ -2,17 +2,25 @@ import { existsSync } from 'node:fs';
 import { formatSize } from '@earendil-works/pi-coding-agent';
 import { matchesKey, truncateToWidth, visibleWidth, } from '@earendil-works/pi-tui';
 import { boundedRead, compactWhitespace, formatCompactNumber, formatDuration, taskDisplayName, truncateChars, } from '../core/common.js';
+/** Where Pi places the dock. The panel fills this width, so Pi centers it on wide terminals. */
+export const TASK_DOCK_OVERLAY_OPTIONS = Object.freeze({
+    anchor: 'bottom-center',
+    width: 118,
+    maxHeight: '60%',
+    margin: { bottom: 1, left: 1, right: 1 },
+});
 const STATUS_INTERVAL_MS = 1000;
 // Detail-view scrollback reservoir. Larger than the model-facing log cap because
 // this is a UI-only read; a local 128KiB tail read per second is negligible and
 // gives thousands of lines of scrollback when the user pauses the live tail.
 const DETAIL_TAIL_BYTES = 128 * 1024;
+// Caps, not fixed sizes: both views shrink so the frame fits the overlay's row budget.
 const LIST_VISIBLE_ROWS = 14;
 const DETAIL_VISIBLE_OUTPUT_LINES = 12;
-const LIGHT_BLUE_BG = '\x1b[48;2;183;223;255m';
-const LIGHT_BLUE_FG = '\x1b[38;2;11;70;110m';
-const LIGHT_BLUE_BORDER = '\x1b[38;2;83;160;215m';
-const ANSI_RESET = '\x1b[0m';
+const MIN_LIST_VISIBLE_ROWS = 1;
+const MIN_DETAIL_OUTPUT_LINES = 3;
+// Frame chrome: top border, header, subtitle, blank, blank, footer, bottom border.
+const FRAME_CHROME_ROWS = 7;
 function formatTime(timestamp) {
     return new Date(timestamp).toLocaleTimeString();
 }
@@ -37,12 +45,6 @@ function toOutputLines(content) {
 }
 function padAnsi(value, width) {
     return value + ' '.repeat(Math.max(0, width - visibleWidth(value)));
-}
-function lightBlue(value) {
-    return `${LIGHT_BLUE_BG}${LIGHT_BLUE_FG}${value}${ANSI_RESET}`;
-}
-function blueBorder(value) {
-    return `${LIGHT_BLUE_BORDER}${value}${ANSI_RESET}`;
 }
 function statusLabel(status) {
     if (status === 'completed')
@@ -174,6 +176,8 @@ export class BackgroundTasksManager {
     tailError;
     actionMessage;
     confirmStopAllArmed = false;
+    listVisibleRows = LIST_VISIBLE_ROWS;
+    detailVisibleLines = DETAIL_VISIBLE_OUTPUT_LINES;
     lastBytesByTask = new Map();
     recentActivityByTask = new Map();
     refreshTimer;
@@ -227,7 +231,7 @@ export class BackgroundTasksManager {
         this.handleListInput(data);
     }
     render(width) {
-        const boxWidth = Math.max(2, Math.min(width, 118));
+        const boxWidth = Math.max(2, width);
         return this.mode === 'detail' ? this.renderDetail(boxWidth) : this.renderList(boxWidth);
     }
     close() {
@@ -257,13 +261,13 @@ export class BackgroundTasksManager {
             return;
         }
         if (matchesKey(data, 'pageUp')) {
-            this.selectedIndex = Math.max(0, this.selectedIndex - LIST_VISIBLE_ROWS);
+            this.selectedIndex = Math.max(0, this.selectedIndex - this.listVisibleRows);
             this.ensureSelectionVisible();
             this.tui.requestRender();
             return;
         }
         if (matchesKey(data, 'pageDown')) {
-            this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + LIST_VISIBLE_ROWS);
+            this.selectedIndex = Math.min(tasks.length - 1, this.selectedIndex + this.listVisibleRows);
             this.ensureSelectionVisible();
             this.tui.requestRender();
             return;
@@ -321,11 +325,11 @@ export class BackgroundTasksManager {
             return;
         }
         if (matchesKey(data, 'pageUp')) {
-            this.scrollDetail(-DETAIL_VISIBLE_OUTPUT_LINES);
+            this.scrollDetail(-this.detailVisibleLines);
             return;
         }
         if (matchesKey(data, 'pageDown')) {
-            this.scrollDetail(DETAIL_VISIBLE_OUTPUT_LINES);
+            this.scrollDetail(this.detailVisibleLines);
             return;
         }
         if (data === 'r') {
@@ -376,8 +380,32 @@ export class BackgroundTasksManager {
     ensureSelectionVisible() {
         if (this.selectedIndex < this.listScroll)
             this.listScroll = this.selectedIndex;
-        if (this.selectedIndex >= this.listScroll + LIST_VISIBLE_ROWS)
-            this.listScroll = this.selectedIndex - LIST_VISIBLE_ROWS + 1;
+        if (this.selectedIndex >= this.listScroll + this.listVisibleRows)
+            this.listScroll = this.selectedIndex - this.listVisibleRows + 1;
+    }
+    /** Rows the overlay host will display; Infinity when unknown, which keeps the fixed caps. */
+    frameRowBudget() {
+        const rows = this.options.maxFrameRows?.();
+        return typeof rows === 'number' && Number.isFinite(rows) && rows > 0
+            ? Math.floor(rows)
+            : Number.POSITIVE_INFINITY;
+    }
+    resolveListVisibleRows() {
+        const budget = this.frameRowBudget();
+        if (!Number.isFinite(budget))
+            return LIST_VISIBLE_ROWS;
+        // Reserve frame chrome plus the optional "Showing x-y of z" and action-message rows.
+        const reserved = FRAME_CHROME_ROWS + 1 + (this.actionMessage ? 1 : 0);
+        return Math.max(MIN_LIST_VISIBLE_ROWS, Math.min(LIST_VISIBLE_ROWS, budget - reserved));
+    }
+    resolveDetailOutputLines(fixedBodyRows) {
+        const budget = this.frameRowBudget();
+        if (!Number.isFinite(budget))
+            return DETAIL_VISIBLE_OUTPUT_LINES;
+        // Frame chrome + fixed detail rows + blank + "Output tail:" + box top/bottom/status rows.
+        const reserved = FRAME_CHROME_ROWS + fixedBodyRows + 2 + 3 + (this.actionMessage ? 1 : 0);
+        const fit = Math.min(DETAIL_VISIBLE_OUTPUT_LINES, budget - reserved);
+        return fit >= MIN_DETAIL_OUTPUT_LINES ? fit : Math.max(1, fit);
     }
     async stopTaskFromUi(task) {
         if (task.status !== 'running') {
@@ -450,7 +478,7 @@ export class BackgroundTasksManager {
     }
     /** Scroll the detail output window. Scrolling up pauses the live tail; reaching the bottom resumes it. */
     scrollDetail(delta) {
-        const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
+        const maxTop = Math.max(0, this.detailLines.length - this.detailVisibleLines);
         if (maxTop === 0)
             return;
         if (this.detailFollow) {
@@ -512,13 +540,13 @@ export class BackgroundTasksManager {
     }
     frame(title, subtitle, body, footer, width) {
         const inner = Math.max(1, width - 2);
-        const top = blueBorder(`╭${'─'.repeat(inner)}╮`);
-        const bottom = blueBorder(`╰${'─'.repeat(inner)}╯`);
-        const row = (content = '') => `${blueBorder('│')}${padAnsi(truncateToWidth(content, inner), inner)}${blueBorder('│')}`;
-        const header = lightBlue(padAnsi(` ${title}`, inner));
-        const subtitleLine = subtitle
-            ? lightBlue(padAnsi(` ${subtitle}`, inner))
-            : lightBlue(' '.repeat(inner));
+        const border = (value) => this.theme.fg('borderAccent', value);
+        const top = border(`╭${'─'.repeat(inner)}╮`);
+        const bottom = border(`╰${'─'.repeat(inner)}╯`);
+        const row = (content = '') => `${border('│')}${padAnsi(truncateToWidth(content, inner), inner)}${border('│')}`;
+        const heading = (value) => this.theme.bg('customMessageBg', this.theme.fg('customMessageText', padAnsi(truncateToWidth(` ${value}`, inner), inner)));
+        const header = heading(title);
+        const subtitleLine = heading(subtitle);
         const lines = [top, row(header), row(subtitleLine), row()];
         for (const line of body)
             lines.push(row(line));
@@ -531,6 +559,7 @@ export class BackgroundTasksManager {
         const tasks = this.currentTasks();
         if (this.selectedIndex >= tasks.length)
             this.selectedIndex = Math.max(0, tasks.length - 1);
+        this.listVisibleRows = this.resolveListVisibleRows();
         this.ensureSelectionVisible();
         const allTasks = this.options.getTasks();
         const allRunning = allTasks.filter((task) => task.status === 'running').length;
@@ -564,7 +593,7 @@ export class BackgroundTasksManager {
         }
         else {
             const maxNameWidth = Math.max(12, width - 78);
-            const visible = tasks.slice(this.listScroll, this.listScroll + LIST_VISIBLE_ROWS);
+            const visible = tasks.slice(this.listScroll, this.listScroll + this.listVisibleRows);
             for (let i = 0; i < visible.length; i++) {
                 const task = visible[i];
                 if (!task)
@@ -598,12 +627,12 @@ export class BackgroundTasksManager {
                 const exit = task.status !== 'running' ? this.theme.fg('dim', formatExitCodeText(task.exitCode)) : '';
                 let row = ` ${pointer} ${unreadMark} ${name} ${this.theme.fg('dim', task.id)} ${this.theme.fg('dim', '·')} ${status}${exit} ${this.theme.fg('dim', `${runtime} ${size}`)}${contextText}${modelText}${tokenText}${toolText}${activityText}`;
                 if (selected)
-                    row = lightBlue(padAnsi(truncateToWidth(row, width - 4), width - 4));
+                    row = this.theme.bg('selectedBg', padAnsi(truncateToWidth(row, width - 4), width - 4));
                 body.push(row);
             }
-            if (tasks.length > LIST_VISIBLE_ROWS) {
+            if (tasks.length > this.listVisibleRows) {
                 const firstVisible = formatCount(this.listScroll + 1);
-                const lastVisible = formatCount(Math.min(tasks.length, this.listScroll + LIST_VISIBLE_ROWS));
+                const lastVisible = formatCount(Math.min(tasks.length, this.listScroll + this.listVisibleRows));
                 const totalVisible = formatCount(tasks.length);
                 body.push(this.theme.fg('dim', `  Showing ${firstVisible}-${lastVisible} of ${totalVisible}`));
             }
@@ -632,15 +661,39 @@ export class BackgroundTasksManager {
         if (task.description && compactWhitespace(task.description) !== compactWhitespace(name)) {
             body.push(` ${this.theme.fg('toolTitle', 'Description:')} ${truncateToWidth(task.description, width - 16)}`);
         }
+        const placeholderRows = new Set();
+        const pushRow = (text, placeholder = false) => {
+            if (placeholder)
+                placeholderRows.add(text);
+            body.push(text);
+        };
         const modelDetail = formatModelDetail(task);
-        body.push(` ${this.theme.fg('toolTitle', 'Model:')} ${task.model ? this.theme.fg('accent', modelDetail) : this.theme.fg('dim', modelDetail)}`);
+        pushRow(` ${this.theme.fg('toolTitle', 'Model:')} ${task.model ? this.theme.fg('accent', modelDetail) : this.theme.fg('dim', modelDetail)}`, !task.model);
         const context = formatContextDetail(task);
-        body.push(` ${this.theme.fg('toolTitle', 'Context:')} ${contextColor(this.theme, task, context)}`);
-        body.push(` ${this.theme.fg('toolTitle', 'Tokens:')} ${this.theme.fg('dim', formatTokenDetail(task))}`);
-        body.push(` ${this.theme.fg('toolTitle', 'Tools:')} ${this.theme.fg('dim', formatToolDetail(task))}`);
+        pushRow(` ${this.theme.fg('toolTitle', 'Context:')} ${contextColor(this.theme, task, context)}`, !task.contextUsage?.contextWindow);
+        pushRow(` ${this.theme.fg('toolTitle', 'Tokens:')} ${this.theme.fg('dim', formatTokenDetail(task))}`, !task.tokenUsage || task.tokenUsage.totalTokens <= 0);
+        pushRow(` ${this.theme.fg('toolTitle', 'Tools:')} ${this.theme.fg('dim', formatToolDetail(task))}`, !task.toolUsage || (task.toolUsage.total <= 0 && task.toolUsage.failed <= 0));
         body.push(` ${this.theme.fg('toolTitle', 'Command:')} ${truncateToWidth(task.command, width - 13)}`);
         if (task.error)
             body.push(` ${this.theme.fg('error', `Error: ${task.error}`)}`);
+        // Size the live-output window against the overlay's row budget so nothing below it gets clipped.
+        const fullLines = this.resolveDetailOutputLines(body.length);
+        if (fullLines >= MIN_DETAIL_OUTPUT_LINES || placeholderRows.size === 0) {
+            this.detailVisibleLines = fullLines;
+        }
+        else {
+            // Very short terminals: drop the "not reported" placeholder rows before shrinking further.
+            const compact = body.filter((line) => !placeholderRows.has(line));
+            const compactLines = this.resolveDetailOutputLines(compact.length);
+            if (compactLines > fullLines) {
+                body.length = 0;
+                body.push(...compact);
+                this.detailVisibleLines = compactLines;
+            }
+            else {
+                this.detailVisibleLines = fullLines;
+            }
+        }
         body.push('', ` ${this.theme.fg('toolTitle', 'Output tail:')}`);
         body.push(...this.renderOutputBox(width - 4));
         if (this.actionMessage)
@@ -651,9 +704,10 @@ export class BackgroundTasksManager {
     }
     renderOutputBox(width) {
         const inner = Math.max(1, width - 2);
-        const top = ` ${blueBorder(`╭${'─'.repeat(inner)}╮`)}`;
-        const bottom = ` ${blueBorder(`╰${'─'.repeat(inner)}╯`)}`;
-        const row = (content = '') => ` ${blueBorder('│')}${padAnsi(truncateToWidth(content, inner), inner)}${blueBorder('│')}`;
+        const border = (value) => this.theme.fg('borderMuted', value);
+        const top = ` ${border(`╭${'─'.repeat(inner)}╮`)}`;
+        const bottom = ` ${border(`╰${'─'.repeat(inner)}╯`)}`;
+        const row = (content = '') => ` ${border('│')}${padAnsi(truncateToWidth(content, inner), inner)}${border('│')}`;
         const lines = [top];
         if (this.tailError) {
             lines.push(row(this.theme.fg('error', this.tailError)));
@@ -662,13 +716,14 @@ export class BackgroundTasksManager {
             lines.push(row(this.theme.fg('dim', 'No output yet')));
         }
         else {
-            const maxTop = Math.max(0, this.detailLines.length - DETAIL_VISIBLE_OUTPUT_LINES);
+            const visibleLines = this.detailVisibleLines;
+            const maxTop = Math.max(0, this.detailLines.length - visibleLines);
             const start = this.detailFollow ? maxTop : Math.min(this.detailScrollTop, maxTop);
-            const windowLines = this.detailLines.slice(start, start + DETAIL_VISIBLE_OUTPUT_LINES);
+            const windowLines = this.detailLines.slice(start, start + visibleLines);
             for (const line of windowLines)
                 lines.push(row(this.theme.fg('toolOutput', line)));
         }
-        while (lines.length < DETAIL_VISIBLE_OUTPUT_LINES + 1)
+        while (lines.length < this.detailVisibleLines + 1)
             lines.push(row());
         lines.push(bottom);
         lines.push(` ${this.theme.fg('dim', this.outputStatusLine())}`);
@@ -677,9 +732,9 @@ export class BackgroundTasksManager {
     outputStatusLine() {
         const total = this.detailLines.length;
         if (!this.detailFollow && total > 0) {
-            const maxTop = Math.max(0, total - DETAIL_VISIBLE_OUTPUT_LINES);
+            const maxTop = Math.max(0, total - this.detailVisibleLines);
             const start = Math.min(this.detailScrollTop, maxTop);
-            const end = Math.min(total, start + DETAIL_VISIBLE_OUTPUT_LINES);
+            const end = Math.min(total, start + this.detailVisibleLines);
             return `lines ${formatCount(start + 1)}\u2013${formatCount(end)} of ${formatCount(total)} · ↑/↓ PgUp/PgDn scroll · ↓ at bottom follows`;
         }
         const suffix = this.tailTruncated ? ` of ${formatSize(this.tailTotalBytes)}` : '';

@@ -45,10 +45,6 @@ function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function stringValue(value: unknown): string {
-  return String(value);
-}
-
 void describe('TypeBox compatibility', () => {
   void it('resolves the TypeBox version bundled by the installed Pi, not a private pin', async (t: TestContext) => {
     const typeboxPackageJson = join(packageRoot, 'node_modules/typebox/package.json');
@@ -92,24 +88,20 @@ void describe('TypeBox compatibility', () => {
     );
   });
 
-  void it('requires Pi lines that expose the Fusion settlement and provider-request hooks', async () => {
+  void it('declares every Pi-provided package as an unbounded "*" peer', async () => {
     const manifest = parseJsonText(await readFile(join(packageRoot, 'package.json'), 'utf8'));
     assert.ok(isRecord(manifest));
     const peers = manifest['peerDependencies'];
     assert.ok(isRecord(peers));
-    for (const key of ['@earendil-works/pi-coding-agent', '@earendil-works/pi-tui']) {
-      const declaredRange = stringValue(peers[key]);
-      for (const supported of ['0.81.1', '0.82.1', '0.83.0', '0.84.0']) {
-        assert.ok(
-          declaredRange.includes(supported),
-          `${key} must declare ${supported}: ${declaredRange}`,
-        );
-      }
-      assert.equal(
-        declaredRange.includes('0.75.5'),
-        false,
-        `${key} must not claim pre-agent_settled Pi compatibility: ${declaredRange}`,
-      );
+    // Pi's package rules: host-provided packages are "*" peers. A version range here
+    // blocks every npm install in the user's extension tree on newer Pi (#40).
+    for (const key of [
+      '@earendil-works/pi-ai',
+      '@earendil-works/pi-coding-agent',
+      '@earendil-works/pi-tui',
+      'typebox',
+    ]) {
+      assert.equal(peers[key], '*', `${key} must be a "*" peer`);
     }
   });
 

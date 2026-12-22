@@ -103,39 +103,29 @@ function claudeCode200KSubscriptionPolicy(modelId, beta, thinkingPolicy, feature
         supportsCacheDiagnostics: features.supportsCacheDiagnostics === true,
     };
 }
-const CLAUDE_CODE_MODEL_POLICIES = Object.freeze({
-    'claude-3-5-haiku-20241022': claudeCode200KSubscriptionPolicy('claude-3-5-haiku-20241022', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-5-haiku-latest': claudeCode200KSubscriptionPolicy('claude-3-5-haiku-latest', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-5-sonnet-20240620': claudeCode200KSubscriptionPolicy('claude-3-5-sonnet-20240620', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-5-sonnet-20241022': claudeCode200KSubscriptionPolicy('claude-3-5-sonnet-20241022', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-7-sonnet-20250219': claudeCode200KSubscriptionPolicy('claude-3-7-sonnet-20250219', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-haiku-20240307': claudeCode200KSubscriptionPolicy('claude-3-haiku-20240307', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-opus-20240229': claudeCode200KSubscriptionPolicy('claude-3-opus-20240229', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-3-sonnet-20240229': claudeCode200KSubscriptionPolicy('claude-3-sonnet-20240229', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-fable-5': claudeCode200KSubscriptionPolicy('claude-fable-5', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-fable-5-1': claudeCode200KSubscriptionPolicy('claude-fable-5-1', CLAUDE_CODE_FABLE_5_1_200K_BETA, 'adaptive-effort', { enforcesThinkingPrefixBinding: true, supportsCacheDiagnostics: true }),
-    'claude-fable-5-2': claudeCode200KSubscriptionPolicy('claude-fable-5-2', CLAUDE_CODE_FABLE_5_1_200K_BETA, 'adaptive-effort', { enforcesThinkingPrefixBinding: true, supportsCacheDiagnostics: true }),
-    'claude-haiku-4-5': claudeCode200KSubscriptionPolicy('claude-haiku-4-5', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-haiku-4-5-20251001': claudeCode200KSubscriptionPolicy('claude-haiku-4-5-20251001', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-0': claudeCode200KSubscriptionPolicy('claude-opus-4-0', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-1': claudeCode200KSubscriptionPolicy('claude-opus-4-1', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-1-20250805': claudeCode200KSubscriptionPolicy('claude-opus-4-1-20250805', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-20250514': claudeCode200KSubscriptionPolicy('claude-opus-4-20250514', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-5': claudeCode200KSubscriptionPolicy('claude-opus-4-5', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-5-20251101': claudeCode200KSubscriptionPolicy('claude-opus-4-5-20251101', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-opus-4-6': claudeCode200KSubscriptionPolicy('claude-opus-4-6', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-opus-4-7': claudeCode200KSubscriptionPolicy('claude-opus-4-7', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-opus-4-8': claudeCode200KSubscriptionPolicy('claude-opus-4-8', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-opus-5': claudeCode200KSubscriptionPolicy('claude-opus-5', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-opus-5-5': claudeCode200KSubscriptionPolicy('claude-opus-5-5', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-sonnet-4-0': claudeCode200KSubscriptionPolicy('claude-sonnet-4-0', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-sonnet-4-20250514': claudeCode200KSubscriptionPolicy('claude-sonnet-4-20250514', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-sonnet-4-5': claudeCode200KSubscriptionPolicy('claude-sonnet-4-5', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-sonnet-4-5-20250929': claudeCode200KSubscriptionPolicy('claude-sonnet-4-5-20250929', CLAUDE_CODE_BETA, 'fixed-budget'),
-    'claude-sonnet-4-6': claudeCode200KSubscriptionPolicy('claude-sonnet-4-6', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-sonnet-5': claudeCode200KSubscriptionPolicy('claude-sonnet-5', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-    'claude-sonnet-5-5': claudeCode200KSubscriptionPolicy('claude-sonnet-5-5', CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort'),
-});
+// Claude model policies are derived, not listed: a new Claude model works as soon as Pi
+// ships its metadata, without a package release. The thinking style follows the same
+// Pi flag Pi's own Anthropic provider uses (`compat.forceAdaptiveThinking`); models
+// without it keep the legacy fixed-budget profile. Pi's metadata has no signal for the
+// Fable thinking-prefix binding, so that one feature follows the model family/version.
+const CLAUDE_FABLE_MODEL_ID = /^claude-fable-(\d+)(?:-(\d+))?$/;
+function usesFableThinkingPrefixBinding(modelId) {
+    const match = CLAUDE_FABLE_MODEL_ID.exec(modelId);
+    if (match === null)
+        return false;
+    const major = Number(match[1]);
+    const minor = match[2] === undefined ? 0 : Number(match[2]);
+    return major > 5 || (major === 5 && minor >= 1);
+}
+function deriveClaudeCodeModelPolicy(modelId, model) {
+    if (usesFableThinkingPrefixBinding(modelId)) {
+        return claudeCode200KSubscriptionPolicy(modelId, CLAUDE_CODE_FABLE_5_1_200K_BETA, 'adaptive-effort', { enforcesThinkingPrefixBinding: true, supportsCacheDiagnostics: true });
+    }
+    if (model.compat?.forceAdaptiveThinking === true) {
+        return claudeCode200KSubscriptionPolicy(modelId, CLAUDE_CODE_ADAPTIVE_200K_BETA, 'adaptive-effort');
+    }
+    return claudeCode200KSubscriptionPolicy(modelId, CLAUDE_CODE_BETA, 'fixed-budget');
+}
 /** Gate optional host exports at activation, not ESM linking (#35). */
 export function resolveHostAnthropicMessagesApi(host) {
     const factory = Reflect.get(host, 'anthropicMessagesApi');
@@ -544,12 +534,7 @@ function normalizedAnthropicModelId(model) {
     return model.id.startsWith(providerPrefix) ? model.id.slice(providerPrefix.length) : model.id;
 }
 export function resolveClaudeCodeModelPolicy(model) {
-    const modelId = normalizedAnthropicModelId(model);
-    const policy = CLAUDE_CODE_MODEL_POLICIES[modelId];
-    if (policy === undefined) {
-        throw new Error(`Anthropic attribution has no Claude Code model policy for ${modelId}`);
-    }
-    return policy;
+    return deriveClaudeCodeModelPolicy(normalizedAnthropicModelId(model), model);
 }
 export function resolveAnthropicMaxTokens(model) {
     return assertPositiveInteger(model.maxTokens, `model.maxTokens for ${normalizedAnthropicModelId(model)}`);
@@ -1029,8 +1014,7 @@ function lineageBindsContainingAssistant(message, lineage) {
 function canTargetReadAnthropicThinking(sourceModel, targetModel) {
     if (sourceModel === targetModel)
         return true;
-    return ((targetModel === 'claude-fable-5-1' || targetModel === 'claude-fable-5-2') &&
-        CLAUDE_CODE_MODEL_POLICIES[sourceModel] !== undefined);
+    return usesFableThinkingPrefixBinding(targetModel) && sourceModel.startsWith('claude-');
 }
 function initialSignatureEpochPolicy(targetModelId, cacheRetention, compactionBoundarySha256) {
     return {
@@ -1708,12 +1692,23 @@ function mapStopReason(reason) {
         case 'stop_sequence':
             return 'stop';
         case 'max_tokens':
+        case 'model_context_window_exceeded':
             return 'length';
         case 'tool_use':
             return 'toolUse';
         default:
             return 'error';
     }
+}
+/** Readable turn error for a stop reason that ends the turn as an error: a refusal or a value this build does not know. */
+function stopReasonErrorMessage(reason, stopDetails) {
+    if (reason === 'refusal') {
+        const explanation = isPlainObject(stopDetails) ? stopDetails['explanation'] : undefined;
+        return isNonEmptyString(explanation)
+            ? `Claude declined the request (stop_reason "refusal"): ${explanation}`
+            : 'Claude declined the request (stop_reason "refusal").';
+    }
+    return `Claude ended the response with stop_reason ${JSON.stringify(reason)}.`;
 }
 function parseStreamingJsonFragment(text) {
     try {
@@ -2403,7 +2398,7 @@ export function streamAnthropicViaBetaMessages(model, context, options, dependen
                     if (typeof stopReason === 'string') {
                         const mapped = mapStopReason(stopReason);
                         if (mapped === 'error') {
-                            throw new Error(`Anthropic beta messages stream emitted unsupported stop reason ${JSON.stringify(stopReason)}`);
+                            throw new Error(stopReasonErrorMessage(stopReason, event['delta']['stop_details']));
                         }
                         output.stopReason = mapped;
                         sawTerminalStopReason = true;

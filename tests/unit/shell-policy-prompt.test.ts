@@ -26,15 +26,9 @@ function resultPrompt(result: unknown): unknown {
 
 void describe('shell-guidance prompt contracts (#35 OMP follow-up)', () => {
   for (const prompt of ['', 'base, commas\n\nUnicode Ω 😀\r\n', 'prefix\u0000suffix']) {
-    for (const options of [
-      undefined,
-      null,
-      {},
-      { cwd: '/fixture' },
-      { sections: undefined },
-      { sections: null },
-    ]) {
-      void it(`accepts a string prompt without structured state (${JSON.stringify(prompt)}, ${JSON.stringify(options)})`, () => {
+    // No prompt options: a legacy or non-Pi host. The block is appended to the string.
+    for (const options of [undefined, null]) {
+      void it(`appends the block to a string prompt without options (${JSON.stringify(prompt)}, ${JSON.stringify(options)})`, () => {
         const event = Object.freeze({
           systemPrompt: prompt,
           ...(options === undefined ? {} : { systemPromptOptions: options }),
@@ -44,7 +38,33 @@ void describe('shell-guidance prompt contracts (#35 OMP follow-up)', () => {
         assert.equal(resultPrompt(apply({ systemPrompt: first })), first);
       });
     }
+    // Pi's default prompt: bg_run's promptGuidelines carry the guidance, so the hook leaves
+    // the prompt and the options untouched and the system prompt stays byte-stable (PR #38).
+    for (const options of [
+      {},
+      { cwd: '/fixture' },
+      { sections: undefined },
+      { sections: null },
+      { sections: {} },
+    ]) {
+      void it(`leaves Pi's default prompt to promptGuidelines (${JSON.stringify(prompt)}, ${JSON.stringify(options)})`, () => {
+        const before = structuredClone(options);
+        assert.equal(apply({ systemPrompt: prompt, systemPromptOptions: options }), undefined);
+        assert.deepEqual(options, before);
+      });
+    }
   }
+
+  void it('adds the block to a custom prompt, where Pi renders no promptGuidelines', () => {
+    const options = { customPrompt: 'CUSTOM', cwd: '/fixture' };
+    const first = resultPrompt(apply({ systemPrompt: 'CUSTOM', systemPromptOptions: options }));
+    assert.equal(first, `CUSTOM\n\n${block}`);
+    const sections: Record<string, string> = { peer: 'KEEP' };
+    const structured = { customPrompt: 'CUSTOM', sections };
+    assert.equal(apply({ systemPrompt: 'CUSTOM', systemPromptOptions: structured }), undefined);
+    assert.equal(sections[SHELL_POLICY_SECTION], shellPolicyGuidance(policy));
+    assert.equal(sections['peer'], 'KEEP');
+  });
 
   for (const parts of [[], [''], ['', '', ''], ['base, literal', 'peer\r\nΩ 😀', '', 'last\n']]) {
     void it(`preserves array boundaries, empty elements and bytes (${JSON.stringify(parts)})`, () => {
