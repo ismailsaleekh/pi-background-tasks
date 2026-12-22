@@ -222,6 +222,7 @@ function renderPlainResult(result: TextToolResult, options: ToolRenderResultOpti
 export default async function backgroundTasksExtension(pi: ExtensionAPI): Promise<void> {
   const config = parseBackgroundTasksConfig();
   const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
+  const footerDisplay = config.footerDisplay;
   const shellPolicy = initializeShellPolicy();
   const reloadShellOwner = getProcessReloadShellOwnerV1();
   // Shell guidance reaches the model on two paths. Pi's default prompt renders bg_run's
@@ -497,10 +498,14 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
 
   /** Plain footer text for the current tasks; undefined when there is nothing to show. */
   function footerLabel(): string | undefined {
+    if (footerDisplay === 'off') return undefined;
+    const showFinished = footerDisplay === 'all';
     const tasks = registry.allTasks();
     const running = tasks.filter((task) => task.status === 'running').length;
     const unseen = (status: BgTask['status']): number =>
-      tasks.filter((task) => task.status === status && !seenTaskIds.has(task.id)).length;
+      showFinished
+        ? tasks.filter((task) => task.status === status && !seenTaskIds.has(task.id)).length
+        : 0;
     const failed = unseen('failed');
     const stopped = unseen('killed');
     const done = unseen('completed');

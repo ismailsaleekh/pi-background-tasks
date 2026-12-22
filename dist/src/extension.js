@@ -102,6 +102,7 @@ function renderPlainResult(result, options, theme) {
 export default async function backgroundTasksExtension(pi) {
     const config = parseBackgroundTasksConfig();
     const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
+    const footerDisplay = config.footerDisplay;
     const shellPolicy = initializeShellPolicy();
     const reloadShellOwner = getProcessReloadShellOwnerV1();
     // Shell guidance reaches the model on two paths. Pi's default prompt renders bg_run's
@@ -345,9 +346,14 @@ export default async function backgroundTasksExtension(pi) {
     }
     /** Plain footer text for the current tasks; undefined when there is nothing to show. */
     function footerLabel() {
+        if (footerDisplay === 'off')
+            return undefined;
+        const showFinished = footerDisplay === 'all';
         const tasks = registry.allTasks();
         const running = tasks.filter((task) => task.status === 'running').length;
-        const unseen = (status) => tasks.filter((task) => task.status === status && !seenTaskIds.has(task.id)).length;
+        const unseen = (status) => showFinished
+            ? tasks.filter((task) => task.status === status && !seenTaskIds.has(task.id)).length
+            : 0;
         const failed = unseen('failed');
         const stopped = unseen('killed');
         const done = unseen('completed');
