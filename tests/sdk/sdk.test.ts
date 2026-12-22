@@ -1527,6 +1527,52 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
     }
   });
 
+  // #36: Pi invalidates a captured context on session replacement or reload; the footer
+  // refresh must drop that silently while still reporting genuine UI failures.
+  for (const { name, staleMessage, expectLog } of [
+    {
+      name: 'drops a stale-context footer refresh silently',
+      staleMessage: undefined,
+      expectLog: false,
+    },
+    {
+      name: 'still reports a genuine footer refresh failure',
+      staleMessage: 'renderer crashed',
+      expectLog: true,
+    },
+  ] as const) {
+    void it(name, async (t) => {
+      const { session } = await harness();
+      const statuses: Array<string | undefined> = [];
+      session.extensionRunner.setUIContext(
+        makeStatusUi(session.extensionRunner.getUIContext(), statuses, []),
+      );
+      const logged: string[] = [];
+      t.mock.method(console, 'error', (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      });
+      try {
+        await session.extensionRunner.emit({ type: 'session_start', reason: 'startup' });
+        const running = await exec(session, 'bg_run', {
+          isAgent: false,
+          name: 'Stale Footer',
+          command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        });
+        session.extensionRunner.invalidate(staleMessage);
+        // The footer refreshes on its one-second status tick through the captured context.
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        const failures = logged.filter((line) => line.includes('UI update failed'));
+        assert.equal(failures.length > 0, expectLog, JSON.stringify(logged));
+        await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
+      } finally {
+        await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+        session.dispose();
+      }
+    });
+  }
+
   void it('uses bg_run prepareArguments for legacy calls without names', async () => {
     const { session } = await harness();
     try {

@@ -29,6 +29,15 @@ const ANSI_RESET = '\x1b[0m';
 function lightBlue(value) {
     return `${LIGHT_BLUE_BG}${LIGHT_BLUE_FG}${value}${ANSI_RESET}`;
 }
+/**
+ * Pi invalidates a captured extension context on session replacement or reload and throws a
+ * plain Error with this fixed sentence (no code or type). Touching that context is expected
+ * lifecycle, not a failure, so the footer refresh drops it silently (#36).
+ */
+const PI_STALE_CONTEXT_MESSAGE = 'This extension ctx is stale after session replacement or reload';
+export function isStaleContextError(error) {
+    return error instanceof Error && error.message.startsWith(PI_STALE_CONTEXT_MESSAGE);
+}
 function textContent(text) {
     return [{ type: 'text', text }];
 }
@@ -368,8 +377,10 @@ export default async function backgroundTasksExtension(pi) {
             ctx.ui.setStatus('background-tasks', lightBlue(label));
         }
         catch (error) {
-            console.error(`[background-tasks] UI update failed: ${error instanceof Error ? error.message : String(error)}`);
             currentCtx = undefined;
+            if (isStaleContextError(error))
+                return;
+            console.error(`[background-tasks] UI update failed: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
     async function startTask(ctx, command, options = {}) {

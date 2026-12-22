@@ -35,7 +35,9 @@ An inherited Nu, fish, csh, or unknown shell is explicitly described as `user-no
 
 ## Footer status
 
-The footer widget is updated on task changes and once per second while a session is active. If there are no running tasks and no unseen finished tasks, the background-task footer is cleared unless an update segment is available.
+The footer widget is updated on task changes and once per second while a session is active. If there are no running tasks and no unseen finished tasks, the background-task footer is cleared.
+
+A refresh that reaches a context Pi has already invalidated (session replacement or reload) is dropped silently: `isStaleContextError` in `src/extension.ts` matches Pi's fixed stale-context sentence, and the next `session_start` supplies a fresh context. Any other footer failure is still logged as `[background-tasks] UI update failed: ...`.
 
 When visible, the footer label includes counts in this order:
 
