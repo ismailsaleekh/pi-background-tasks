@@ -37,6 +37,8 @@ An inherited Nu, fish, csh, or unknown shell is explicitly described as `user-no
 
 The footer widget is updated on task changes and once per second while a session is active. If there are no running tasks and no unseen finished tasks, the background-task footer is cleared.
 
+`footerLabel()` builds the plain text; `updateUi()` colors it with the active Pi theme's `accent` token in the TUI. RPC front ends receive the plain text without terminal codes and style it themselves.
+
 A refresh that reaches a context Pi has already invalidated (session replacement or reload) is dropped silently: `isStaleContextError` in `src/extension.ts` matches Pi's fixed stale-context sentence, and the next `session_start` supplies a fresh context. Any other footer failure is still logged as `[background-tasks] UI update failed: ...`.
 
 When visible, the footer label includes counts in this order:
@@ -53,7 +55,11 @@ A finished badge is cleared when that task's detail view is opened, or when `/bg
 
 ## Task manager UI
 
+The footer and task manager follow Pi's active theme rather than a fixed palette. The footer uses `accent`; manager headers use the paired `customMessageText`/`customMessageBg` roles, selection uses `selectedBg`, and outer/output frames use `borderAccent`/`borderMuted`. Body text and status indicators retain their semantic theme roles. Colors are resolved during rendering (and on each footer refresh), so theme changes do not require an extension reload.
+
 `/tasks`, `/bg-tasks`, and the configured dock shortcut (when not `off`) open the same overlay. The two commands are unconditional process surfaces, including when the shortcut is disabled. Non-interactive contexts receive an error notification directing users to `/jobs`, `/logs`, `bg_status`, or `bg_logs`.
+
+`TASK_DOCK_OVERLAY_OPTIONS` in `src/ui/background-tasks-manager.ts` owns the overlay geometry: at most 118 columns, centered by Pi, and the panel fills the width Pi gives it. Every color is a semantic Pi theme token, so the dock follows the active theme: `borderAccent` for the frame, `borderMuted` for the output box, `customMessageBg`/`customMessageText` for the header, and `selectedBg` for the selected row. The package has no color setting of its own.
 
 The list view supports selection, paging, stop, confirmed stop-all, history toggle, rerun, output path, and close. Rerun is shell-task-only: typed delegate and Fusion tasks fail with guidance to relaunch through their owning tool rather than executing their display command as a shell command. Rerunning an opted survivor preserves `surviveReload:true`, but it is a new execution with a new id/nonce and the current activation's shell policy, timeout, and output cap. The detail view shows task identity, status, runtime, output path, description, task-owned model/context/tokens/tools when reported, command, error, and an output tail.
 

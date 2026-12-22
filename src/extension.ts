@@ -71,12 +71,6 @@ import { LazyModule, SynchronousActivationCloseFence } from './core/lazy-module.
 
 const STATUS_INTERVAL_MS = 1000;
 const COMMAND_PREVIEW_CHARS = 90;
-const LIGHT_BLUE_BG = '\x1b[48;2;183;223;255m';
-const LIGHT_BLUE_FG = '\x1b[38;2;11;70;110m';
-const ANSI_RESET = '\x1b[0m';
-function lightBlue(value: string): string {
-  return `${LIGHT_BLUE_BG}${LIGHT_BLUE_FG}${value}${ANSI_RESET}`;
-}
 
 /**
  * Pi invalidates a captured extension context on session replacement or reload and throws a
@@ -500,39 +494,38 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
     );
   }
 
+  /** Plain footer text for the current tasks; undefined when there is nothing to show. */
+  function footerLabel(): string | undefined {
+    const tasks = registry.allTasks();
+    const running = tasks.filter((task) => task.status === 'running').length;
+    const unseen = (status: BgTask['status']): number =>
+      tasks.filter((task) => task.status === status && !seenTaskIds.has(task.id)).length;
+    const failed = unseen('failed');
+    const stopped = unseen('killed');
+    const done = unseen('completed');
+    const finished = failed + stopped + done;
+    if (running + finished === 0) return undefined;
+
+    const parts: string[] = [];
+    if (running > 0) parts.push(`${String(running)} running`);
+    if (failed > 0) parts.push(`${String(failed)} failed`);
+    if (stopped > 0) parts.push(`${String(stopped)} stopped`);
+    if (done > 0) parts.push(`${String(done)} done`);
+    parts.push(dockOpen ? 'focused' : dockEntryHint);
+    if (finished > 0 && !dockOpen) parts.push('/bg-clear');
+    return `bg ${parts.join(' · ')}`;
+  }
+
   function updateUi(ctx = currentCtx): void {
     if (registry.isShuttingDown() || !ctx) return;
     try {
       if (!ctx.hasUI) return;
-      const allTasks = registry.allTasks();
-      const running = allTasks.filter((task) => task.status === 'running');
-      const unseenFailed = allTasks.filter(
-        (task) => task.status === 'failed' && !seenTaskIds.has(task.id),
-      );
-      const unseenStopped = allTasks.filter(
-        (task) => task.status === 'killed' && !seenTaskIds.has(task.id),
-      );
-      const unseenDone = allTasks.filter(
-        (task) => task.status === 'completed' && !seenTaskIds.has(task.id),
-      );
-      const unseenFinishedCount = unseenFailed.length + unseenStopped.length + unseenDone.length;
+      const label = footerLabel();
+      // Only the TUI has an active theme; RPC front ends get the plain text to style themselves.
+      const status =
+        label !== undefined && ctx.mode === 'tui' ? ctx.ui.theme.fg('accent', label) : label;
       ctx.ui.setWidget('background-tasks', undefined);
-      if (running.length === 0 && unseenFinishedCount === 0) {
-        ctx.ui.setStatus('background-tasks', undefined);
-        return;
-      }
-
-      const parts: string[] = [];
-      if (running.length > 0) parts.push(`${String(running.length)} running`);
-      if (unseenFailed.length > 0) parts.push(`${String(unseenFailed.length)} failed`);
-      if (unseenStopped.length > 0) parts.push(`${String(unseenStopped.length)} stopped`);
-      if (unseenDone.length > 0) parts.push(`${String(unseenDone.length)} done`);
-      const entryHint = dockOpen
-        ? 'focused'
-        : `${dockEntryHint}${unseenFinishedCount > 0 ? ' · /bg-clear' : ''}`;
-      const segments = [...parts, entryHint];
-      const label = ` bg ${segments.join(' · ')} `;
-      ctx.ui.setStatus('background-tasks', lightBlue(label));
+      ctx.ui.setStatus('background-tasks', status);
     } catch (error) {
       currentCtx = undefined;
       if (isStaleContextError(error)) return;
@@ -575,7 +568,9 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
       );
       return;
     }
-    const { BackgroundTasksManager } = await taskManagerLoader.run((runtime) => runtime);
+    const { BackgroundTasksManager, TASK_DOCK_OVERLAY_OPTIONS } = await taskManagerLoader.run(
+      (runtime) => runtime,
+    );
     dockOpen = true;
     updateUi(ctx);
     try {
@@ -637,16 +632,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
             });
           return new BackgroundTasksManager(tui, theme, done, managerOptions);
         },
-        {
-          overlay: true,
-          overlayOptions: {
-            anchor: 'bottom-center',
-            width: '96%',
-            minWidth: 64,
-            maxHeight: '60%',
-            margin: { bottom: 1, left: 1, right: 1 },
-          },
-        },
+        { overlay: true, overlayOptions: TASK_DOCK_OVERLAY_OPTIONS },
       );
     } finally {
       dockOpen = false;

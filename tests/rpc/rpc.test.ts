@@ -264,6 +264,8 @@ void describe('rpc', () => {
       await rpc.prompt(`/bg --name "RPC Sleep" ${await sleepScript(cwd, 'rpc-sleep', 10000)}`);
       const started = await rpc.wait(notifyWith(/Started RPC Sleep/));
       const id = extractTaskId(started);
+      // RPC front ends style the footer themselves, so it must arrive without terminal codes.
+      await rpc.wait((event) => field(event, 'statusText') === 'bg 1 running · Shift↓');
       await rpc.prompt('/jobs');
       await rpc.wait(notifyWith(/running[\s\S]*RPC Sleep/));
       await rpc.prompt(`/kill ${id}`);
