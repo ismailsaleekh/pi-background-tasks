@@ -32,6 +32,7 @@ import {
   type BackgroundTaskExtensionResponse,
   type BackgroundTaskExtensionTerminal,
 } from '../../src/core/extension-api.js';
+import { OUTPUT_VIEWER_CHANNEL, type OutputViewerRequest } from '../../src/core/output-viewer.js';
 import backgroundTasksExtension from '../../src/extension.js';
 
 const extensionPath = resolve('extensions/background-tasks.ts');
@@ -1454,6 +1455,46 @@ console.log(JSON.stringify({ type: "message_end", message: secondMessage }));
       await clearCommand.handler('', session.extensionRunner.createCommandContext());
       assert.match(statuses.at(-1) ?? '', /bg 1 running · Shift↓/);
       assert.doesNotMatch(statuses.at(-1) ?? '', /done|\/bg-clear/);
+      await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
+    } finally {
+      await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+      session.dispose();
+    }
+  });
+
+  void it('hands the selected dock task to a viewer registered by another extension', async () => {
+    const eventBus = createEventBus();
+    const opened: string[] = [];
+    eventBus.on(OUTPUT_VIEWER_CHANNEL, (request) => {
+      (request as OutputViewerRequest).register((taskId) => {
+        opened.push(taskId);
+      });
+    });
+    const { session } = await harness({ eventBus });
+    const custom = (async (factory) => {
+      const tui = { requestRender: () => undefined, terminal: { rows: 40 } };
+      const unused: unknown = undefined; // The dock only styles while rendering.
+      const dock = await factory(tui as never, unused as never, unused as never, () => undefined);
+      dock.handleInput?.('o');
+      dock.dispose?.();
+      return undefined;
+    }) as ExtensionUIContext['custom'];
+    const ui = makeStatusUi(session.extensionRunner.getUIContext(), [], []);
+    session.extensionRunner.setUIContext({ ...ui, custom });
+    try {
+      const running = await exec(session, 'bg_run', {
+        isAgent: false,
+        name: 'Viewer Task',
+        command: `node -e ${JSON.stringify('setTimeout(() => {}, 10000)')}`,
+        notifyOnCompletion: false,
+        triggerOnCompletion: false,
+      });
+      const openDock = session.extensionRunner
+        .getRegisteredCommands()
+        .find((command) => command.invocationName === 'tasks');
+      assert.ok(openDock);
+      await openDock.handler('', session.extensionRunner.createCommandContext());
+      assert.deepEqual(opened, [taskFromResult(running).id]);
       await exec(session, 'bg_kill', { taskId: taskFromResult(running).id });
     } finally {
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });

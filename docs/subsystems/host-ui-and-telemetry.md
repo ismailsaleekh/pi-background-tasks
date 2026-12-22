@@ -65,7 +65,7 @@ The panel sizes its own height from the live terminal: at most 90% of the rows, 
 
 The list view supports selection, paging, stop, confirmed stop-all, history toggle, rerun, output path, and close. Rerun is shell-task-only: typed delegate and Fusion tasks fail with guidance to relaunch through their owning tool rather than executing their display command as a shell command. Rerunning an opted survivor preserves `surviveReload:true`, but it is a new execution with a new id/nonce and the current activation's shell policy, timeout, and output cap. The detail view shows task identity, status, runtime, output path, description, task-owned model/context/tokens/tools when reported, command, error, and an output tail.
 
-When the dock opens, it emits `pi-background-tasks:output-viewer:v1` on Pi's EventBus with `{ register(viewer: (taskId: string) => void): void }`. The first viewer registered synchronously handles `o` in both the list and detail views. Without a viewer the dock does not advertise or handle `o`. The viewer receives only the selected task ID, not a command or mutable registry entry. Resolve the ID through the host API and handle errors in the viewer. Opening output does not stop the task or close the dock.
+`o` opens the selected task's output in an external viewer when another extension registered one. `requestOutputViewer` in `src/core/output-viewer.ts` asks for it each time the dock opens, and the dock shows a viewer's failure instead of letting it reach Pi. The integration contract is in [Dock output viewer](../api/eventbus-host-v1.md#dock-output-viewer).
 
 Detail output semantics:
 

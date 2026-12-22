@@ -18,6 +18,7 @@ import {
   truncateChars,
   type BgTaskSnapshot,
 } from '../core/common.js';
+import type { OutputViewer } from '../core/output-viewer.js';
 
 export interface TaskManagerTheme {
   fg: Theme['fg'];
@@ -222,7 +223,8 @@ export interface TaskManagerOptions {
   stopAllRunning: () => Promise<StopAllResult>;
   rerunTask: (task: BgTask) => Promise<BgTask>;
   showOutputPath: (task: BgTask) => void;
-  openOutput?: (taskId: string) => void;
+  /** Present only when another extension registered an output viewer. */
+  openOutput?: OutputViewer;
   markSeen: (taskId: string) => void;
   markFinishedSeen: (taskIds: string[]) => void;
   isSeen: (taskId: string) => boolean;
@@ -292,12 +294,6 @@ export class BackgroundTasksManager implements Component {
       data === 'X'
     ) {
       this.close();
-      return;
-    }
-
-    if (data === 'o' && this.options.openOutput) {
-      const task = this.mode === 'detail' ? this.detailTask() : this.currentTasks()[this.selectedIndex];
-      if (task) this.options.openOutput(task.id);
       return;
     }
 
@@ -376,6 +372,11 @@ export class BackgroundTasksManager implements Component {
       if (task) this.showOutputPathFromUi(task);
       return;
     }
+    if (data === 'o' || data === 'O') {
+      const task = tasks[this.selectedIndex];
+      if (task) void this.openOutputFromUi(task);
+      return;
+    }
     if (data === 'h' || data === 'H') {
       this.showHistory = !this.showHistory;
       this.selectedIndex = 0;
@@ -424,6 +425,10 @@ export class BackgroundTasksManager implements Component {
     }
     if ((data === 'c' || data === 'C') && task) {
       this.showOutputPathFromUi(task);
+      return;
+    }
+    if ((data === 'o' || data === 'O') && task) {
+      void this.openOutputFromUi(task);
     }
   }
 
@@ -545,6 +550,25 @@ export class BackgroundTasksManager implements Component {
     this.options.showOutputPath(task);
     this.actionMessage = `Output path shown for ${taskDisplayName(task)}.`;
     this.tui.requestRender();
+  }
+
+  /** The viewer is another extension's code: its failure is shown here and never reaches Pi. */
+  private async openOutputFromUi(task: BgTask): Promise<void> {
+    const { openOutput } = this.options;
+    if (openOutput === undefined) return;
+    try {
+      await openOutput(task.id);
+      // Reading the output elsewhere counts as seen, like opening the detail view.
+      if (task.status !== 'running') this.options.markSeen(task.id);
+      this.actionMessage = `Opened output of ${taskDisplayName(task)}.`;
+    } catch (error) {
+      this.actionMessage = `Open failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    this.tui.requestRender();
+  }
+
+  private openHint(): string {
+    return this.options.openOutput === undefined ? '' : 'o open · ';
   }
 
   /** Scroll the detail output window. Scrolling up pauses the live tail; reaching the bottom resumes it. */
@@ -731,7 +755,7 @@ export class BackgroundTasksManager implements Component {
       'bg tasks focused',
       subtitle,
       body,
-      ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · ${this.options.openOutput ? 'o open · ' : ''}k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`,
+      ` ${this.theme.fg('dim', `↑/↓ select · Enter logs · ${this.openHint()}k stop · a stop all · h ${this.showHistory ? 'hide' : 'show'} history · R rerun · c path · x close`)}`,
       width,
     );
   }
@@ -784,7 +808,7 @@ export class BackgroundTasksManager implements Component {
     body.push(...this.renderOutputBox(width - 4));
     if (this.actionMessage) body.push(this.theme.fg('warning', ` ${this.actionMessage}`));
     const subtitle = `${task.id} · ${task.status === 'running' ? 'live tail refreshes every second' : 'final output'}`;
-    const footer = ` ${this.theme.fg('dim', `↑/↓ scroll · ← list · ${this.options.openOutput ? 'o open · ' : ''}r refresh · k stop · R rerun · c path · x close`)}`;
+    const footer = ` ${this.theme.fg('dim', `↑/↓ scroll · ← list · ${this.openHint()}r refresh · k stop · R rerun · c path · x close`)}`;
     return this.frame(`bg: ${truncateChars(name, 64)}`, subtitle, body, footer, width);
   }
 

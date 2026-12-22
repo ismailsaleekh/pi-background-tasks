@@ -2290,6 +2290,13 @@ function extractEventBus(ts, root, cache) {
   };
 }
 
+function extractOutputViewerEventBus(ts, root, cache) {
+  const rel = 'src/core/output-viewer.ts';
+  const channel = exportedConstants(ts, root, rel, cache).find((x) => x.name === 'OUTPUT_VIEWER_CHANNEL');
+  if (channel === undefined) throw new DocsGateError('output viewer extraction missing OUTPUT_VIEWER_CHANNEL');
+  return { id: 'output-viewer-v1', source: rel, channels: { request: channel.value } };
+}
+
 function extractHostEventBus(ts, root, cache) {
   const rel = 'src/core/host-protocol.ts';
   const constants = new Map(exportedConstants(ts, root, rel, cache).map((x) => [x.name, x]));
@@ -2460,10 +2467,12 @@ export function buildCodeFacts(options = {}) {
   }));
   const eventBus = extractEventBus(ts, root, cache);
   const hostEventBus = extractHostEventBus(ts, root, cache);
+  const outputViewer = extractOutputViewerEventBus(ts, root, cache);
   const workflows = extractFusionWorkflows(ts, root, cache);
   const synthetic = [
     { kind: 'eventbus', name: eventBus.id, id: `eventbus:${eventBus.id}`, source: eventBus.source, channels: eventBus.channels, operations: eventBus.operations, availability: ALWAYS_AVAILABLE, default_available: true },
     { kind: 'eventbus', name: hostEventBus.id, id: `eventbus:${hostEventBus.id}`, source: hostEventBus.source, channels: hostEventBus.channels, operations: hostEventBus.operations, availability: ALWAYS_AVAILABLE, default_available: true },
+    { kind: 'eventbus', name: outputViewer.id, id: `eventbus:${outputViewer.id}`, source: outputViewer.source, channels: outputViewer.channels, operations: [], availability: ALWAYS_AVAILABLE, default_available: true },
     ...workflows.map((workflow) => ({ kind: 'workflow', name: workflow.id, id: `workflow:${workflow.id}`, source: workflow.source, toolName: workflow.toolName, contextKind: workflow.contextKind, availability: 'feature:fusion', default_available: isDefaultAvailability('feature:fusion', configurationVariants) })),
   ];
   const allSurfaces = uniqueRegistrations([...registrations, ...synthetic]);

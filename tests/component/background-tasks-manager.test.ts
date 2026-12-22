@@ -197,9 +197,20 @@ function assertPanelOnScreen(h: ReturnType<typeof manager>, rows: number, label:
 void describe('BackgroundTasksManager component', () => {
   void it('opens the selected output from list and detail only with a viewer', () => {
     const opened: string[] = [];
-    const tasks = [task({ id: 'b11111111' }), task({ id: 'b22222222' })];
+    const startTime = Date.now();
+    const tasks = [
+      task({ id: 'b11111111', startTime: startTime + 1000 }),
+      task({ id: 'b22222222', startTime }),
+    ];
     const plain = manager({}, tasks);
-    const dock = manager({ openOutput: (id) => { opened.push(id); } }, tasks);
+    const dock = manager(
+      {
+        openOutput: (id) => {
+          opened.push(id);
+        },
+      },
+      tasks,
+    );
     try {
       plain.instance.handleInput('o');
       assert.doesNotMatch(plain.instance.render(118).join(''), /o open/);
@@ -215,6 +226,49 @@ void describe('BackgroundTasksManager component', () => {
       dock.instance.dispose();
     }
   });
+
+  void it('marks a finished task seen once its output opened elsewhere, but never a running one', async () => {
+    const tasks = [
+      task({ id: 'brunning1' }),
+      task({ id: 'bfinished', status: 'completed', endTime: Date.now() }),
+    ];
+    const h = manager({ openOutput: () => undefined }, tasks);
+    try {
+      h.instance.handleInput('h');
+      h.instance.handleInput('o');
+      h.instance.handleInput('\x1b[B');
+      h.instance.handleInput('O');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.deepEqual([...h.seen], ['bfinished']);
+      assert.match(stripAnsi(h.instance.render(118).join('\n')), /Opened output of Component Task/);
+    } finally {
+      h.instance.dispose();
+    }
+  });
+
+  for (const { name, openOutput } of [
+    {
+      name: 'throwing',
+      openOutput: () => {
+        throw new Error('tmux not found');
+      },
+    },
+    { name: 'rejecting', openOutput: () => Promise.reject(new Error('tmux not found')) },
+  ]) {
+    void it(`shows a ${name} viewer's failure in the dock instead of passing it to Pi`, async () => {
+      const h = manager({ openOutput }, [task({ status: 'failed', endTime: Date.now() })]);
+      try {
+        assert.doesNotThrow(() => {
+          h.instance.handleInput('o');
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.match(stripAnsi(h.instance.render(118).join('\n')), /Open failed: tmux not found/);
+        assert.equal(h.seen.size, 0, 'an output that never opened stays unread');
+      } finally {
+        h.instance.dispose();
+      }
+    });
+  }
 
   void it('fills the available overlay width in list and detail views', () => {
     const h = manager();
