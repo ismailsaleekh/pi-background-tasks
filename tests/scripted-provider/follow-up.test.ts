@@ -109,6 +109,7 @@ interface EventDrivenContractCheck extends JsonObject {
 
 interface ProviderEvent extends JsonObject {
   callCount?: number;
+  systemPromptSha256?: string;
   summaries?: string[];
   eventDrivenContract?: EventDrivenContractCheck;
 }
@@ -320,6 +321,13 @@ void describe('scripted-provider completion follow-up behavior', { concurrency: 
         );
         const followUpEvent = requiredAt(events, 2, 'follow-up provider event should be recorded');
         assert.equal(followUpEvent.callCount, 3);
+        // PR #38: the notification-started turn keeps a byte-identical system prompt, so the
+        // provider prompt cache prefix survives the wake-up.
+        assert.equal(
+          new Set(events.map((event) => event.systemPromptSha256)).size,
+          1,
+          'the system prompt must not change across the launch, tool, and notification turns',
+        );
         assert.match(
           (followUpEvent.summaries ?? []).join('\n'),
           /background-task-notification|Scripted Wakeup/,

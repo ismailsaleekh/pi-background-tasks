@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { BackgroundTaskRegistry } from '../../src/core/registry.js';
@@ -477,6 +478,9 @@ export default function scriptedProviderExtension(pi: ExtensionAPI): void {
         scenario,
         callCount,
         eventDrivenContract,
+        systemPromptSha256: createHash('sha256')
+          .update(context.systemPrompt ?? '')
+          .digest('hex'),
         roles: context.messages.map((message) => message.role),
         customTypes: context.messages.flatMap((message) =>
           'customType' in message && typeof message.customType === 'string'

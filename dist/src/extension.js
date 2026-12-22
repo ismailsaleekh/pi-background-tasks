@@ -6,7 +6,7 @@ import { Type } from 'typebox';
 import { DEFAULT_LOG_BYTES, MAX_LOG_BYTES, deriveCompletionDeliveryGuidance, deriveTaskNameFromCommand, formatSnapshotList, normalizeMaxBytes, normalizeTaskName, parseBgCommandArgs, taskDisplayName, truncateChars, ReloadSurvivalError, rejectSurvivalForTaskKind, } from './core/common.js';
 import { BackgroundTaskRegistry } from './core/registry.js';
 import { getProcessReloadShellOwnerV1, makeReloadShellIdentity, } from './core/reload-shell-owner.js';
-import { initializeShellPolicy, shellPolicyGuidance } from './core/shell-policy.js';
+import { createShellPolicyGuidanceHandler, initializeShellPolicy, shellPolicyPromptGuidelines, } from './core/shell-policy.js';
 import { installBackgroundTaskExtensionApi, } from './core/extension-api.js';
 import { installBackgroundTaskHostApi, } from './core/host-api.js';
 import { dockShortcutFooterHint, parseBackgroundTasksConfig } from './core/config.js';
@@ -109,12 +109,12 @@ export default async function backgroundTasksExtension(pi) {
     const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
     const shellPolicy = initializeShellPolicy();
     const reloadShellOwner = getProcessReloadShellOwnerV1();
-    // Shell guidance is static for the activation, so it rides on bg_run's promptGuidelines
-    // (part of the base system prompt). A before_agent_start hook does not run for turns
-    // started by sendMessage({triggerTurn}) (earendil-works/pi#5581): the guidance then
-    // flips off and back on around every completion notification, and each flip rewrites
-    // the system prompt and invalidates the whole provider prompt cache.
-    const runtimeShellGuidelines = shellPolicyGuidance(shellPolicy).split('\n');
+    // Shell guidance reaches the model on two paths. Pi's default prompt renders bg_run's
+    // promptGuidelines, which stay byte-identical across turns, so the provider prompt cache
+    // survives notification-started turns (PR #38). Custom, forced, and string[] prompts do
+    // not render promptGuidelines, so before_agent_start adds the guidance block there.
+    const runtimeShellGuidelines = shellPolicyPromptGuidelines(shellPolicy);
+    pi.on('before_agent_start', createShellPolicyGuidanceHandler(shellPolicy));
     const seenTaskIds = new Set();
     let currentCtx;
     let currentRegistryCtx;

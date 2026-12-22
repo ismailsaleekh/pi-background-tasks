@@ -173,21 +173,37 @@ const loader = new sdk.DefaultResourceLoader({
   noContextFiles: true,
   noThemes: true,
 });
-// Shell guidance rides on bg_run's promptGuidelines (base system prompt), not a
-// before_agent_start hook: that hook is skipped for sendMessage({triggerTurn})
-// turns (earendil-works/pi#5581), which flipped the system prompt around every
-// completion notification and invalidated the provider prompt cache.
+// Shell guidance takes two paths in the packed public root. Pi's default prompt renders
+// bg_run's promptGuidelines, which stay byte-stable across notification-started turns (PR #38).
+// Prompts without promptGuidelines still get the block from before_agent_start: OMP 18.3.0
+// passes systemPrompt:string[] with no systemPromptOptions (extensions/runner.ts:1806 at tag
+// v18.3.0). This models that event contract only; it is not native OMP/Windows evidence.
 async function checkPackedShellGuidance(loaded) {
   assert.deepEqual(loaded.errors, []);
   const background = loaded.extensions.find((extension) => extension.tools.has('bg_status'));
   assert.ok(background, 'background public tool registration must remain intact');
-  assert.equal(background.handlers.get('before_agent_start'), undefined);
   const bgRun = background.tools.get('bg_run');
   const guidelines = (bgRun.definition ?? bgRun).promptGuidelines;
   assert.ok(Array.isArray(guidelines));
-  const shellLines = guidelines.filter((line) => /activation shell policy/u.test(line));
-  assert.equal(shellLines.length, 1);
+  assert.equal(guidelines.filter((line) => /activation shell policy/u.test(line)).length, 1);
   assert.doesNotMatch(guidelines.join('\n'), /pi_background_shell_policy/u);
+
+  const hooks = background.handlers.get('before_agent_start');
+  assert.equal(hooks?.length, 1);
+  const handler = hooks[0];
+  const noUiContext = {
+    get ui() {
+      throw new Error('prompt guidance must not access UI');
+    },
+  };
+  const prompt = Object.freeze(['HOST_BASE, literal comma\r\nΩ', '', 'PEER_SECTION\n']);
+  const result = await handler({ type: 'before_agent_start', prompt: 'hello', systemPrompt: prompt }, noUiContext);
+  assert.deepEqual(result.systemPrompt.slice(0, -1), [...prompt]);
+  assert.match(result.systemPrompt.at(-1), /^<pi_background_shell_policy>\n[\s\S]*activation shell policy[\s\S]*<\/pi_background_shell_policy>$/u);
+  assert.deepEqual(await handler({ type: 'before_agent_start', prompt: 'hello', systemPrompt: result.systemPrompt }, noUiContext), result);
+  const defaultOptions = { cwd: '/fixture', promptGuidelines: [] };
+  assert.equal(await handler({ systemPrompt: 'PI_DEFAULT', systemPromptOptions: defaultOptions }, {}), undefined);
+  assert.deepEqual(defaultOptions, { cwd: '/fixture', promptGuidelines: [] });
 }
 let session;
 try {

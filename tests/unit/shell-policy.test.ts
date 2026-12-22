@@ -379,7 +379,10 @@ void describe('POSIX automation shell policy', { concurrency: false }, () => {
 
     const peer = '<pi_background_feature_guidance>feature survives</pi_background_feature_guidance>';
     const oldFirst = applyShellPolicyGuidance(
-      { systemPrompt: `base\n\n${peer}`, systemPromptOptions: { cwd: '/tmp' } },
+      {
+        systemPrompt: `base\n\n${peer}`,
+        systemPromptOptions: { cwd: '/tmp', customPrompt: 'base' },
+      },
       policy,
     );
     assert.ok(oldFirst?.systemPrompt);

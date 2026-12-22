@@ -41,7 +41,11 @@ import {
   getProcessReloadShellOwnerV1,
   makeReloadShellIdentity,
 } from './core/reload-shell-owner.js';
-import { initializeShellPolicy, shellPolicyGuidance } from './core/shell-policy.js';
+import {
+  createShellPolicyGuidanceHandler,
+  initializeShellPolicy,
+  shellPolicyPromptGuidelines,
+} from './core/shell-policy.js';
 import {
   installBackgroundTaskExtensionApi,
   type BackgroundTaskExtensionService,
@@ -225,12 +229,12 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
   const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
   const shellPolicy = initializeShellPolicy();
   const reloadShellOwner = getProcessReloadShellOwnerV1();
-  // Shell guidance is static for the activation, so it rides on bg_run's promptGuidelines
-  // (part of the base system prompt). A before_agent_start hook does not run for turns
-  // started by sendMessage({triggerTurn}) (earendil-works/pi#5581): the guidance then
-  // flips off and back on around every completion notification, and each flip rewrites
-  // the system prompt and invalidates the whole provider prompt cache.
-  const runtimeShellGuidelines = shellPolicyGuidance(shellPolicy).split('\n');
+  // Shell guidance reaches the model on two paths. Pi's default prompt renders bg_run's
+  // promptGuidelines, which stay byte-identical across turns, so the provider prompt cache
+  // survives notification-started turns (PR #38). Custom, forced, and string[] prompts do
+  // not render promptGuidelines, so before_agent_start adds the guidance block there.
+  const runtimeShellGuidelines = shellPolicyPromptGuidelines(shellPolicy);
+  pi.on('before_agent_start', createShellPolicyGuidanceHandler(shellPolicy));
   const seenTaskIds = new Set<string>();
   let currentCtx: ExtensionContext | undefined;
   let currentRegistryCtx: BackgroundTaskContext | undefined;
