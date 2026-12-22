@@ -268,6 +268,7 @@ export interface TokenBudgetRateSource {
   affine_f_tokens: number;
   scope: TokenBudgetEstimatorScope;
   source:
+    | 'delegate_provider_override'
     | 'calibrated_large_window'
     | 'conservative_small_prompt'
     | 'conservative_capacity_guard'
@@ -288,6 +289,7 @@ export interface TokenBudgetRateSource {
 }
 
 export interface EstimateInputTokensInput {
+  delegateRateX100?: number | undefined;
   family: TokenBudgetFamily;
   segments: readonly TokenBudgetSegment[];
   allowedInputTokens?: number | undefined;
@@ -551,6 +553,7 @@ function rateSourceWarning(input: {
 }
 
 function effectiveRateSource(input: {
+  delegateRateX100?: number | undefined;
   family: TokenBudgetFamily;
   allowedInputTokens: number | undefined;
   scope: TokenBudgetEstimatorScope;
@@ -559,16 +562,20 @@ function effectiveRateSource(input: {
   familyResolution: ResolvedTokenBudgetFamily['resolution'] | 'family_direct';
 }): TokenBudgetRateSource {
   const calibration = calibrationFor(input.family);
-  const configured = calibration.rate_bytes_per_token_x100;
+  const override = input.scope === 'delegate_launch' ? input.delegateRateX100 : undefined;
+  const configured = override ?? calibration.rate_bytes_per_token_x100;
   const familyBacked = calibration.provenance.backed;
-  const backed = familyBacked && input.calibrationBacked;
+  const backed = override === undefined && familyBacked && input.calibrationBacked;
   const conservativeRate = conservativeFusionRate(configured);
   const gate = denseAsciiGate(input.profile);
   let source: TokenBudgetRateSource['source'];
   let effective: number;
   let calibrationApplied = false;
 
-  if (!backed) {
+  if (override !== undefined) {
+    source = 'delegate_provider_override';
+    effective = override;
+  } else if (!backed) {
     source = input.familyResolution === 'known_provider_unbacked_model'
       ? 'unbacked_model_floor'
       : 'unknown_provider_floor';
@@ -636,7 +643,9 @@ function effectiveRateSource(input: {
     prompt_profile: { ...input.profile, dominant_byte_class: dominant },
     dense_ascii_gate: gate,
     dominant_byte_class: dominant,
-    warning: rateSourceWarning(rateSourceInput),
+    warning: override === undefined
+      ? rateSourceWarning(rateSourceInput)
+      : 'custom PI_BG_DELEGATE_BYTES_PER_TOKEN rate may underestimate token use',
   };
 }
 
@@ -709,6 +718,7 @@ export function estimateInputTokens(input: EstimateInputTokensInput): EstimateIn
   }
   const profile = profileForSegments(normalized, total);
   const rateSource = effectiveRateSource({
+    delegateRateX100: input.delegateRateX100,
     family: input.family,
     allowedInputTokens: input.allowedInputTokens,
     scope,

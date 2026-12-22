@@ -22,10 +22,10 @@ Every registration-owning function, imported registrar, and supported activation
 - Public surfaces available by default: 32
 - Finite feature values: `process`, `delegate`, `fusion`, `attested`, `attribution`
 - Finite dock shortcut values: `shift+down`, `ctrl+alt+b`, `off`
-- Governed production sources: 65
+- Governed production sources: 63
 - Tool contracts extracted: 11
 - Schema IDs extracted: 51
-- Environment variable references extracted: 52
+- Environment variable references extracted: 53
 - Behavioral attestation receipts not passing: 10
 - Receipt store: `docs/attestations.json`
 

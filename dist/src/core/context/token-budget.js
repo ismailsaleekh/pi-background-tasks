@@ -333,15 +333,20 @@ function rateSourceWarning(input) {
 }
 function effectiveRateSource(input) {
     const calibration = calibrationFor(input.family);
-    const configured = calibration.rate_bytes_per_token_x100;
+    const override = input.scope === 'delegate_launch' ? input.delegateRateX100 : undefined;
+    const configured = override ?? calibration.rate_bytes_per_token_x100;
     const familyBacked = calibration.provenance.backed;
-    const backed = familyBacked && input.calibrationBacked;
+    const backed = override === undefined && familyBacked && input.calibrationBacked;
     const conservativeRate = conservativeFusionRate(configured);
     const gate = denseAsciiGate(input.profile);
     let source;
     let effective;
     let calibrationApplied = false;
-    if (!backed) {
+    if (override !== undefined) {
+        source = 'delegate_provider_override';
+        effective = override;
+    }
+    else if (!backed) {
         source = input.familyResolution === 'known_provider_unbacked_model'
             ? 'unbacked_model_floor'
             : 'unknown_provider_floor';
@@ -408,7 +413,9 @@ function effectiveRateSource(input) {
         prompt_profile: { ...input.profile, dominant_byte_class: dominant },
         dense_ascii_gate: gate,
         dominant_byte_class: dominant,
-        warning: rateSourceWarning(rateSourceInput),
+        warning: override === undefined
+            ? rateSourceWarning(rateSourceInput)
+            : 'custom PI_BG_DELEGATE_BYTES_PER_TOKEN rate may underestimate token use',
     };
 }
 function addBucket(buckets, rate, bytes, byteClass) {
@@ -467,6 +474,7 @@ export function estimateInputTokens(input) {
     }
     const profile = profileForSegments(normalized, total);
     const rateSource = effectiveRateSource({
+        delegateRateX100: input.delegateRateX100,
         family: input.family,
         allowedInputTokens: input.allowedInputTokens,
         scope,
