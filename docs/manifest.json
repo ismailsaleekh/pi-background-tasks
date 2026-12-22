@@ -1,6 +1,19 @@
 {
   "attestation_state": [
     {
+      "authored_body_sha256": "sha256:80e00e617731399c3bb4f2bf4496acb6cceff2709d3c13d3f5a09c3ecf2db8c1",
+      "covers_sources": [
+        "src/core/host-api.ts",
+        "src/core/host-protocol.ts",
+        "src/core/host-results.ts",
+        "src/core/output-viewer.ts"
+      ],
+      "doc_id": "api/eventbus-host-v1",
+      "rel": "docs/api/eventbus-host-v1.md",
+      "required": true,
+      "state": "missing"
+    },
+    {
       "authored_body_sha256": "sha256:d71aace12a6d092e963a2d99915f94d45c34c4f93e3ce936837dc6182dc1d6d3",
       "covers_sources": [
         "src/core/extension-api.ts"
@@ -25,7 +38,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:29b33aba06223f0af6de3aaa6ff88c4a30c66bcf2fc903364b56d95d05893f47",
+      "authored_body_sha256": "sha256:56cc57ccd184a1d01200fc66f07b45564b1a9adaa0b9c1f0c01ba69e731f8554",
       "covers_sources": [
         "extensions/anthropic-attribution-child.ts",
         "extensions/anthropic-attribution.ts",
@@ -50,7 +63,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:98480d246e890ee3dc1ed98cdb007cbbe016cdba896d700221a06132253393f2",
+      "authored_body_sha256": "sha256:a813af39dea8924868fbac62c2424f24ac1ed4bbcd2e029ee753d82cdc698cea",
       "covers_sources": [
         "src/core/common.ts",
         "src/core/registry.ts",
@@ -79,7 +92,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:96961a49b0444b6d7c7470f91eef86c120264ea704d4d61ac7a63e9887365640",
+      "authored_body_sha256": "sha256:c0575532208544cb5a669c79d8f7d7491e1fa84f23cec71601090104052bde5e",
       "covers_sources": [
         "extensions/delegate-child.ts",
         "src/core/delegate/artifacts.ts",
@@ -135,11 +148,10 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:b3d4a4a15485f59ebd568adb80e17f4a5ca530b3c1cd1f1fc8149869352c9842",
+      "authored_body_sha256": "sha256:b4cfc397a0b9e22cfb8a706f836b6deb3e8fda7ee4c6a2741800f16d852a4d53",
       "covers_sources": [
         "extensions/background-tasks.ts",
         "src/core/config.ts",
-        "src/core/update-check.ts",
         "src/extension.ts",
         "src/ui/background-tasks-manager.ts"
       ],
@@ -159,7 +171,6 @@
       "attested",
       "attribution"
     ],
-    "default_footer_display": "all",
     "dock_shortcut_values": [
       "shift+down",
       "ctrl+alt+b",
@@ -172,19 +183,12 @@
       "attested",
       "attribution"
     ],
-    "footer_display_values": [
-      "all",
-      "running",
-      "off"
-    ],
     "source": "src/core/config.ts"
   },
   "default_public_surface_ids": [
     "command:bg",
     "command:bg-clear",
-    "command:bg-display",
     "command:bg-tasks",
-    "command:bg-update",
     "command:claude-cache",
     "command:fusion",
     "command:fusion-models",
@@ -192,7 +196,9 @@
     "command:kill",
     "command:logs",
     "command:tasks",
+    "eventbus:background-task-host-v1",
     "eventbus:background-task-v1",
+    "eventbus:output-viewer-v1",
     "renderer:background-task-notification",
     "renderer:fusion-result",
     "shortcut:ctrl+alt+c",
@@ -222,6 +228,23 @@
       "rel": "docs/INDEX.md",
       "review_policy": "contract",
       "stability": "stable"
+    },
+    "api/eventbus-host-v1": {
+      "audience": "maintainer",
+      "covers_sources": [
+        "src/core/host-api.ts",
+        "src/core/host-protocol.ts",
+        "src/core/host-results.ts",
+        "src/core/output-viewer.ts"
+      ],
+      "covers_surfaces": [
+        "eventbus:background-task-host-v1",
+        "eventbus:output-viewer-v1"
+      ],
+      "mode": "mixed",
+      "rel": "docs/api/eventbus-host-v1.md",
+      "review_policy": "behavioral",
+      "stability": "evolving"
     },
     "api/eventbus-v1": {
       "audience": "maintainer",
@@ -264,28 +287,6 @@
       ],
       "mode": "mixed",
       "rel": "docs/commands/bg-clear.md",
-      "review_policy": "contract",
-      "stability": "stable"
-    },
-    "commands/bg-display": {
-      "audience": "user",
-      "covers_sources": [],
-      "covers_surfaces": [
-        "command:bg-display"
-      ],
-      "mode": "authored",
-      "rel": "docs/commands/bg-display.md",
-      "review_policy": "contract",
-      "stability": "stable"
-    },
-    "commands/bg-update": {
-      "audience": "user",
-      "covers_sources": [],
-      "covers_surfaces": [
-        "command:bg-update"
-      ],
-      "mode": "mixed",
-      "rel": "docs/commands/bg-update.md",
       "review_policy": "contract",
       "stability": "stable"
     },
@@ -598,7 +599,6 @@
       "covers_sources": [
         "extensions/background-tasks.ts",
         "src/core/config.ts",
-        "src/core/update-check.ts",
         "src/extension.ts",
         "src/ui/background-tasks-manager.ts"
       ],
@@ -744,12 +744,6 @@
       "rel": "docs/commands/bg-clear.md"
     },
     {
-      "doc_id": "commands/bg-update",
-      "generator": "scripts/docs/generate.mjs",
-      "name": "command-contract-bg-update",
-      "rel": "docs/commands/bg-update.md"
-    },
-    {
       "doc_id": "commands/claude-cache",
       "generator": "scripts/docs/generate.mjs",
       "name": "command-contract-claude-cache",
@@ -802,6 +796,12 @@
       "generator": "scripts/docs/generate.mjs",
       "name": "eventbus-contract",
       "rel": "docs/api/eventbus-v1.md"
+    },
+    {
+      "doc_id": "api/eventbus-host-v1",
+      "generator": "scripts/docs/generate.mjs",
+      "name": "eventbus-host-contract",
+      "rel": "docs/api/eventbus-host-v1.md"
     },
     {
       "doc_id": "subsystems/fusion",
@@ -927,14 +927,12 @@
     "image": "https://raw.githubusercontent.com/ismailsaleekh/pi-background-tasks/main/logo.png",
     "name": "pi-background-tasks",
     "type": "module",
-    "version": "2.6.9"
+    "version": "2.7.1"
   },
   "public_surface_ids": [
     "command:bg",
     "command:bg-clear",
-    "command:bg-display",
     "command:bg-tasks",
-    "command:bg-update",
     "command:claude-cache",
     "command:fusion",
     "command:fusion-models",
@@ -942,7 +940,9 @@
     "command:kill",
     "command:logs",
     "command:tasks",
+    "eventbus:background-task-host-v1",
     "eventbus:background-task-v1",
+    "eventbus:output-viewer-v1",
     "renderer:background-task-notification",
     "renderer:fusion-result",
     "shortcut:ctrl+alt+b",
@@ -973,7 +973,7 @@
         "id": "command:bg",
         "kind": "command",
         "name": "bg",
-        "source": "src/extension.ts:796"
+        "source": "src/extension.ts:745"
       },
       {
         "availability": "always",
@@ -982,16 +982,7 @@
         "id": "command:bg-clear",
         "kind": "command",
         "name": "bg-clear",
-        "source": "src/extension.ts:895"
-      },
-      {
-        "availability": "always",
-        "default_available": true,
-        "description": "Show or set background task footer display for this session branch",
-        "id": "command:bg-display",
-        "kind": "command",
-        "name": "bg-display",
-        "source": "src/extension.ts:839"
+        "source": "src/extension.ts:788"
       },
       {
         "availability": "always",
@@ -1000,16 +991,7 @@
         "id": "command:bg-tasks",
         "kind": "command",
         "name": "bg-tasks",
-        "source": "src/extension.ts:831"
-      },
-      {
-        "availability": "always",
-        "default_available": true,
-        "description": "Show how to update pi-background-tasks to the latest published version",
-        "id": "command:bg-update",
-        "kind": "command",
-        "name": "bg-update",
-        "source": "src/extension.ts:903"
+        "source": "src/extension.ts:780"
       },
       {
         "availability": "feature:attribution",
@@ -1018,7 +1000,7 @@
         "id": "command:claude-cache",
         "kind": "command",
         "name": "claude-cache",
-        "source": "src/core/anthropic-attribution.ts:3599"
+        "source": "src/core/anthropic-attribution.ts:3485"
       },
       {
         "availability": "feature:fusion",
@@ -1045,7 +1027,7 @@
         "id": "command:jobs",
         "kind": "command",
         "name": "jobs",
-        "source": "src/extension.ts:952"
+        "source": "src/extension.ts:822"
       },
       {
         "availability": "always",
@@ -1054,7 +1036,7 @@
         "id": "command:kill",
         "kind": "command",
         "name": "kill",
-        "source": "src/extension.ts:996"
+        "source": "src/extension.ts:866"
       },
       {
         "availability": "always",
@@ -1063,7 +1045,7 @@
         "id": "command:logs",
         "kind": "command",
         "name": "logs",
-        "source": "src/extension.ts:965"
+        "source": "src/extension.ts:835"
       },
       {
         "availability": "always",
@@ -1072,10 +1054,36 @@
         "id": "command:tasks",
         "kind": "command",
         "name": "tasks",
-        "source": "src/extension.ts:823"
+        "source": "src/extension.ts:772"
       }
     ],
     "eventbus": [
+      {
+        "availability": "always",
+        "channels": {
+          "changed": "pi-background-tasks:host:changed:v1",
+          "request": "pi-background-tasks:host:request:v1",
+          "response": "pi-background-tasks:host:response:v1"
+        },
+        "default_available": true,
+        "id": "eventbus:background-task-host-v1",
+        "kind": "eventbus",
+        "name": "background-task-host-v1",
+        "operations": [
+          "capabilities",
+          "detail",
+          "list",
+          "logs",
+          "mark_seen",
+          "rerun",
+          "result",
+          "stop",
+          "stop_all",
+          "subscribe",
+          "unsubscribe"
+        ],
+        "source": "src/core/host-protocol.ts"
+      },
       {
         "availability": "always",
         "channels": {
@@ -1095,6 +1103,18 @@
           "status"
         ],
         "source": "src/core/extension-api.ts"
+      },
+      {
+        "availability": "always",
+        "channels": {
+          "request": "pi-background-tasks:output-viewer:v1"
+        },
+        "default_available": true,
+        "id": "eventbus:output-viewer-v1",
+        "kind": "eventbus",
+        "name": "output-viewer-v1",
+        "operations": [],
+        "source": "src/core/output-viewer.ts"
       }
     ],
     "renderer": [
@@ -1104,7 +1124,7 @@
         "id": "renderer:background-task-notification",
         "kind": "renderer",
         "name": "background-task-notification",
-        "source": "src/extension.ts:666"
+        "source": "src/extension.ts:646"
       },
       {
         "availability": "feature:fusion",
@@ -1123,7 +1143,7 @@
         "id": "shortcut:ctrl+alt+b",
         "kind": "shortcut",
         "name": "ctrl+alt+b",
-        "source": "src/extension.ts:936"
+        "source": "src/extension.ts:806"
       },
       {
         "availability": "always",
@@ -1132,7 +1152,7 @@
         "id": "shortcut:ctrl+alt+c",
         "kind": "shortcut",
         "name": "ctrl+alt+c",
-        "source": "src/extension.ts:944"
+        "source": "src/extension.ts:814"
       },
       {
         "availability": "dock:shift+down",
@@ -1141,7 +1161,7 @@
         "id": "shortcut:shift+down",
         "kind": "shortcut",
         "name": "shift+down",
-        "source": "src/extension.ts:927"
+        "source": "src/extension.ts:797"
       }
     ],
     "tool": [
@@ -1258,7 +1278,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1283"
+        "source": "src/extension.ts:1154"
       },
       {
         "availability": "always",
@@ -1294,7 +1314,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1238"
+        "source": "src/extension.ts:1109"
       },
       {
         "availability": "any(feature:delegate,feature:fusion)",
@@ -1389,7 +1409,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1029"
+        "source": "src/extension.ts:899"
       },
       {
         "availability": "feature:attested",
@@ -1452,7 +1472,7 @@
           ],
           "type": "object"
         },
-        "source": "src/extension.ts:1138"
+        "source": "src/extension.ts:1009"
       },
       {
         "availability": "always",
@@ -1478,7 +1498,7 @@
           "required": [],
           "type": "object"
         },
-        "source": "src/extension.ts:1207"
+        "source": "src/extension.ts:1078"
       },
       {
         "availability": "feature:fusion",
@@ -1979,8 +1999,20 @@
     "src/core/fusion/workflows.ts": [
       "subsystems/fusion"
     ],
+    "src/core/host-api.ts": [
+      "api/eventbus-host-v1"
+    ],
+    "src/core/host-protocol.ts": [
+      "api/eventbus-host-v1"
+    ],
+    "src/core/host-results.ts": [
+      "api/eventbus-host-v1"
+    ],
     "src/core/lazy-module.ts": [
       "subsystems/delegation"
+    ],
+    "src/core/output-viewer.ts": [
+      "api/eventbus-host-v1"
     ],
     "src/core/pi-launch.ts": [
       "subsystems/child-launch-durability-and-safety"
@@ -1996,9 +2028,6 @@
     ],
     "src/core/task-durable.ts": [
       "subsystems/child-launch-durability-and-safety"
-    ],
-    "src/core/update-check.ts": [
-      "subsystems/host-ui-and-telemetry"
     ],
     "src/core/windows-taskkill.ts": [
       "subsystems/background-task-runtime"
@@ -2032,14 +2061,8 @@
     "command:bg-clear": [
       "commands/bg-clear"
     ],
-    "command:bg-display": [
-      "commands/bg-display"
-    ],
     "command:bg-tasks": [
       "commands/task-manager"
-    ],
-    "command:bg-update": [
-      "commands/bg-update"
     ],
     "command:claude-cache": [
       "commands/claude-cache"
@@ -2062,8 +2085,14 @@
     "command:tasks": [
       "commands/task-manager"
     ],
+    "eventbus:background-task-host-v1": [
+      "api/eventbus-host-v1"
+    ],
     "eventbus:background-task-v1": [
       "api/eventbus-v1"
+    ],
+    "eventbus:output-viewer-v1": [
+      "api/eventbus-host-v1"
     ],
     "renderer:background-task-notification": [
       "concepts/completion-delivery"

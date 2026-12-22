@@ -94,8 +94,6 @@ void describe('docs package integration contract', () => {
     assert.match(text('docs/reference/shortcuts-and-dock.md'), /ctrl\+alt\+b/);
     assert.match(text('docs/operations/configuration.md'), /PI_BG_FEATURES/);
     assert.match(text('docs/operations/configuration.md'), /PI_BG_DOCK_SHORTCUT/);
-    assert.match(text('docs/operations/configuration.md'), /PI_BG_FOOTER_DISPLAY/);
-    assert.equal(byId.get('command:bg-display')?.availability, 'always');
   });
 
   void it('evaluates the exact manifest inventory for all 48 feature and dock profiles', () => {
@@ -109,8 +107,28 @@ void describe('docs package integration contract', () => {
     const always = new Set(
       surfaces.filter((surface) => surface.availability === 'always').map((surface) => surface.id),
     );
+    assert.deepEqual(
+      [...always].sort(),
+      [
+        'command:bg',
+        'command:bg-clear',
+        'command:bg-tasks',
+        'command:jobs',
+        'command:kill',
+        'command:logs',
+        'command:tasks',
+        'eventbus:background-task-host-v1',
+        'eventbus:background-task-v1',
+        'eventbus:output-viewer-v1',
+        'renderer:background-task-notification',
+        'shortcut:ctrl+alt+c',
+        'tool:bg_kill',
+        'tool:bg_logs',
+        'tool:bg_run',
+        'tool:bg_status',
+      ].sort(),
+    );
     assert.equal(always.size, 16);
-    assert.ok(always.has('command:bg-display'));
     const byFeature = new Map<string, ReadonlySet<string>>([
       ['delegate', new Set(['tool:bg_delegate'])],
       [

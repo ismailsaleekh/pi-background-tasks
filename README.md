@@ -27,7 +27,7 @@
 | Fact | Value |
 | --- | --- |
 | Package | `pi-background-tasks` |
-| Version | `2.6.9` |
+| Version | `2.7.1` |
 | Node engine | `>=22.19.0` |
 | Pi entrypoints | `./dist/extensions/anthropic-attribution.js`, `./dist/extensions/background-tasks.js` |
 | Package image | [logo.png](https://raw.githubusercontent.com/ismailsaleekh/pi-background-tasks/main/logo.png) |
@@ -36,14 +36,14 @@
 <!-- pi-docs:begin name="readme-public-surfaces" generator="scripts/docs/generate.mjs" -->
 | Surface kind | Configured variants | Available by default |
 | --- | --- | --- |
-| command | 12 | 12 |
+| command | 10 | 10 |
 | tool | 11 | 11 |
 | shortcut | 3 | 2 |
 | renderer | 2 | 2 |
-| eventbus | 1 | 1 |
+| eventbus | 3 | 3 |
 | workflow | 4 | 4 |
 
-Public commands: `/bg`, `/bg-clear`, `/bg-display`, `/bg-tasks`, `/bg-update`, `/claude-cache`, `/fusion`, `/fusion-models`, `/jobs`, `/kill`, `/logs`, `/tasks`.
+Public commands: `/bg`, `/bg-clear`, `/bg-tasks`, `/claude-cache`, `/fusion`, `/fusion-models`, `/jobs`, `/kill`, `/logs`, `/tasks`.
 
 Public tools: `bg_delegate`, `bg_kill`, `bg_logs`, `bg_result`, `bg_run`, `bg_run_pi_attested`, `bg_status`, `fusion_investigate`, `fusion_reason`, `fusion_research`, `fusion_validate`.
 
@@ -306,30 +306,25 @@ Use with `fusion_validate` for advisory read-only review.
   <img src="docs/assets/footer-dock.svg" alt="Illustration of the pi-background-tasks footer dock with running and completed tasks" width="760">
 </p>
 
-With the default `all` display, running tasks or unseen completions produce a compact `bg ...` footer segment. Press the configured **Shift↓** (default) or **Ctrl+Alt+B** binding to open the focused bottom dock, or use `/tasks` when the key is off. Use `/bg-clear` to acknowledge finished-task footer notices in any terminal.
+When tasks are running or unseen completions exist, the footer shows a compact `bg ...` segment. Press the configured **Shift↓** (default) or **Ctrl+Alt+B** binding to open the focused bottom dock, or use `/tasks` when the key is off. Use `/bg-clear` to acknowledge finished-task footer notices in any terminal.
 
 | Control | Action |
 |---|---|
 | configured `Shift↓` / `Ctrl+Alt+B`, or `/tasks` | Open the dock |
 | `/bg-clear` | Clear finished-task notices |
-| `/bg-display [status\|all\|running\|off\|default]` | Report or change footer visibility for the current session branch |
 | `↑` / `↓`, `PageUp` / `PageDown` | Move through list or scroll output tail |
 | `Enter` / `→` | Inspect details |
 | `←` | Return to list |
 | `k` | Stop selected running task |
 | `R` | Rerun selected command |
 | `c` | Show copyable output path |
+| `o` | Open the output in an external viewer, when another extension provides one |
 | `x` / `Esc` / `q` | Close dock |
-
-Set `PI_BG_FOOTER_DISPLAY=running` before startup to show running counts without finished badges or the clear hint. `off` hides this package's footer, including update notices. `/tasks`, `/bg-tasks`, the configured dock shortcut, notifications, and wake turns still work. Returning to `all` restores unseen badges.
-
-[`/bg-display`](docs/commands/bg-display.md) stores a branch-local override. `default` resets to the activation environment default. Resume and reload retain branch selections; forks inherit their copied path, and new sessions use the environment default. Pi owns custom-entry persistence and can defer a custom-only write until an assistant message exists. In-memory and no-session selections disappear on exit. No global setting file changes.
 
 Agent tasks launched through `pi -p ...` or `pi --mode json ...` and marked `isAgent:true` can show task-owned model/context/token/tool telemetry. Missing child telemetry is shown as unavailable, not synthesized as zero.
 
 <a id="commands"></a>
 <a id="footer-dock-ux"></a>
-<a id="update-available-notice"></a>
 <a id="llm-tools"></a>
 <a id="delegated-background-agents"></a>
 <a id="fusion-workflow"></a>
@@ -365,6 +360,8 @@ Other Pi extensions can control the same `BackgroundTaskRegistry` through Pi's `
 | Terminal task event | `pi-background-tasks:terminal:v1` |
 
 Operations are `capabilities`, `run`, `status`, `logs`, and `kill`. This is the integration point for orchestrators such as Autopilot that need non-blocking package-managed work with bounded logs and correlated terminal events. Consumers must deduplicate terminal frames by `task.id`: an EventBus listener failure can cause a retried publication.
+
+Native front ends that show a background-jobs panel can use the separate, optional [host interface EventBus API v1](docs/api/eventbus-host-v1.md) (`pi-background-tasks:host:request:v1`, `pi-background-tasks:host:response:v1`, `pi-background-tasks:host:changed:v1`). It adds leased, sequence-fenced, paginated list/detail, bounded UTF-8-safe log windows, exact-id stop/confirmed stop-all, shell-only rerun, read-only verified delegate/Fusion result views that never claim usage, shared seen state, and coalesced change frames over the same registry. It changes nothing in the v1 service, tools, commands, dock, notifications, or wake-up behavior, and does no change-publication work while no client is subscribed. An extension can also register a [dock output viewer](docs/api/eventbus-host-v1.md#dock-output-viewer) (`pi-background-tasks:output-viewer:v1`) that opens the selected task's output from the dock.
 
 ## Documentation map
 

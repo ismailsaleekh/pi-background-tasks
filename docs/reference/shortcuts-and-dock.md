@@ -12,9 +12,9 @@ covers_sources: []
 <!-- pi-docs:begin name="shortcut-contracts" generator="scripts/docs/generate.mjs" -->
 | Shortcut | Availability | Default | Description | Provenance |
 | --- | --- | --- | --- | --- |
-| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:936` |
-| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:944` |
-| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:927` |
+| `ctrl+alt+b` | `dock:ctrl+alt+b` | no | Open focused background task footer dock | `src/extension.ts:806` |
+| `ctrl+alt+c` | `always` | yes | Clear finished background task footer notices (terminal-dependent fallback for /bg-clear) | `src/extension.ts:814` |
+| `shift+down` | `dock:shift+down` | yes | Open focused background task footer dock | `src/extension.ts:797` |
 <!-- pi-docs:end name="shortcut-contracts" -->
 
 ## Registered shortcuts
@@ -33,9 +33,7 @@ Only the configured literal key is registered, so selecting the alternate key or
 
 ## Footer states
 
-With the default `all` display, the footer appears when there are running tasks, unseen finished tasks, or an update segment. [`/bg-display`](../commands/bg-display.md) can switch to `running`, which hides finished counts and the clear hint but keeps updates. `off` hides the entire package footer, including updates. Neither mode changes dock shortcut registration or marks tasks seen. Returning to `all` restores unread badges.
-
-Count labels are:
+The footer appears when there are running tasks, unseen finished tasks, or an update segment. Count labels are:
 
 - `running` for active tasks;
 - `failed` for status `failed`;
@@ -50,11 +48,14 @@ bg 1 running · CtrlAltB
 bg 1 running · /tasks
 bg 1 done · Shift↓ · /bg-clear
 bg 1 running · 1 failed · 1 stopped · 1 done · Shift↓ · /bg-clear
-bg 1 running · Shift↓ · ⬆ v999.0.0 /bg-update
 bg 1 running · focused
 ```
 
 The `/bg-clear` hint is hidden while the dock is open, where the entry hint becomes `focused`. A finished task's badge is marked seen when its detail view opens; `/bg-clear` or `Ctrl+Alt+C` marks all currently unseen finished tasks seen. Merely opening the list view or closing the dock does not clear badges.
+
+## Colors
+
+The footer and the dock use the active Pi theme, including light, dark, and custom themes. To change their colors, select or edit a [Pi theme](https://github.com/earendil-works/pi-coding-agent); the package has no separate color setting.
 
 ## Dock entry points
 
@@ -62,7 +63,7 @@ The `/bg-clear` hint is hidden while the dock is open, where the entry hint beco
 - [`/tasks`](../commands/task-manager.md);
 - [`/bg-tasks`](../commands/task-manager.md).
 
-All enabled entry points open the same task manager when an interactive UI is available. The commands remain available with the shortcut off and are the conflict-free fallback. They also work with `/bg-display off`; footer visibility is independent of manager access.
+All enabled entry points open the same task manager when an interactive UI is available. The commands remain available with the shortcut off and are the conflict-free fallback.
 
 ## Rerun and reload survival
 
@@ -72,13 +73,14 @@ A currently running opted ordinary task that crosses a supported real reload rem
 
 ## Dock output detail
 
-The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+The detail view follows a UI-only 128 KiB tail buffer, refreshes once per second while following, and shows up to 12 output lines. Scrolling up pauses following; reaching the bottom or pressing `r` resumes it.
+
+The dock uses at most 90% of the terminal height and always keeps its key hints visible. On a short terminal it shows fewer tasks or output lines, and the detail view leaves out facts shown elsewhere: the name and id (in the panel title) and the model, context, token, and tool rows (in the task list).
 
 ## Related docs
 
 - [`/bg-clear`](../commands/bg-clear.md)
 - [`/tasks` and `/bg-tasks`](../commands/task-manager.md)
-- [`/bg-update`](../commands/bg-update.md)
 - [Host UI and telemetry](../subsystems/host-ui-and-telemetry.md)
 
 ## Source ownership/reference

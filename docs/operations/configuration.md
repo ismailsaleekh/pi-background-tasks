@@ -19,7 +19,6 @@ Configuration is read before any package registration on each extension activati
 |---|---|---|
 | `PI_BG_FEATURES` | `process,delegate,fusion,attested,attribution` | A comma-separated set of exact lowercase, unique tokens from `process`, `delegate`, `fusion`, `attested`, `attribution`. Whitespace, blanks, duplicates, unknown values, and omission of mandatory `process` are errors. |
 | `PI_BG_DOCK_SHORTCUT` | `shift+down` | Exactly `shift+down`, `ctrl+alt+b`, or `off`. Only the selected literal key is registered; `off` registers no dock shortcut. |
-| `PI_BG_FOOTER_DISPLAY` | `all` | Exactly `all`, `running`, or `off`. `running` hides finished counts and the clear hint but keeps update notices. `off` hides this package's footer only. |
 
 Capabilities are independent except for the derived result surface:
 
@@ -36,12 +35,6 @@ Ambient attribution selection does not weaken package-owned isolated Anthropic c
 
 These flags select functionality only. They do not claim to reduce cold-start import cost; deferred loading and performance measurement are separate work.
 
-## Footer display override
-
-[`/bg-display [status|all|running|off|default]`](../commands/bg-display.md) reports the effective mode and source or stores an override on the current session branch. The latest valid branch entry takes precedence over the immutable activation default. `default` resets to that default. Reload rereads the environment and restores the branch choice. Tree navigation restores the selected branch, and forks inherit only entries on their copied path. New sessions use the activation default.
-
-The command changes no global preference file or user setting. Pi custom entries stay outside model context and use host session persistence. Pi can defer custom-only writes until an assistant message exists. In-memory and no-session choices disappear on exit. Malformed matching entries fail loudly without falling back to another branch. Footer settings never affect task-manager commands, configured shortcuts, history, notifications, wake turns, or update lookup.
-
 ## Initialized-host SDK contract
 
 Normal Pi TUI, RPC, print, and JSON modes provide lifecycle bindings that initialize post-bind package resources and cause `session_start` to run after reload. An SDK host must call `bindExtensions()` with at least one binding Pi counts (UI context, command-context actions, shutdown handling, or `onError`). With only `{}` or `{ mode: "print" }`, the first explicit bind initializes resources, but `reload()` does not emit the rebuilt runner's `session_start`; the host must explicitly bind again after every `reload()`.
@@ -56,18 +49,6 @@ Reload survival is a per-launch field/flag, not a global environment setting:
 - `/bg --survive-reload ...`
 
 Omitted/false keeps default kill-on-reload behavior. Survival is supported only for ordinary shell tasks across a real same-process Pi reload with the exact session id and canonical cwd. Agent, managed, delegate, Fusion, attested, EventBus-v1, new/resume/fork/clone/quit, crash, and process-restart paths do not opt in. The live execution retains its launch-time shell policy, timeout deadline, output cap, and cumulative bytes even if environment/config changes before reload; a dock rerun is new work and uses current configuration.
-
-## Update check
-
-At `session_start`, the extension performs a one-shot, time-boxed npm latest-version lookup. Failures are offline-safe: the footer simply shows no update segment.
-
-| Variable | Effect |
-|---|---|
-| `PI_BG_DISABLE_UPDATE_CHECK=1` | Skip the update check. |
-| `PI_OFFLINE=1` | Skip the update check. |
-| `PI_BG_REGISTRY_URL=<url>` | Use a registry mirror instead of `https://registry.npmjs.org`. |
-
-`/bg-update` only prints update commands; it does not install or self-update.
 
 ## Shell selection
 
@@ -190,7 +171,6 @@ Oversized Fusion outputs fail loudly and are preserved in local artifacts where 
 
 ## Offline behavior
 
-- Update checks skip when `PI_OFFLINE=1` and degrade to no footer update segment on any lookup failure.
 - Background shell commands may still do whatever the command does; the package does not block their network access.
 - Fusion child model calls require configured Pi model routes. `fusion_research` additionally requires network access to the caller-supplied public URLs it fetches.
 

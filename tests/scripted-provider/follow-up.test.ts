@@ -21,13 +21,15 @@ const scriptedProviderPath = resolve('tests/scripted-provider/scripted-provider-
 const roots: string[] = [];
 
 type Scenario =
+  | 'failure-priority'
+  | 'success-priority'
   | 'bg-run-follow-up'
   | 'notify-false'
   | 'wake-false'
   | 'failed-follow-up'
   | 'display-only-bg';
 
-async function harness(scenario: Scenario, footerDisplay = 'all') {
+async function harness(scenario: Scenario) {
   const root = await mkdtemp(join(tmpdir(), 'pi-bg-agent-loop-'));
   roots.push(root);
   const cwd = join(root, 'project');
@@ -38,11 +40,7 @@ async function harness(scenario: Scenario, footerDisplay = 'all') {
   const previousScenario = process.env['PI_BG_SCRIPTED_SCENARIO'];
   const previousEvents = process.env['PI_BG_SCRIPTED_EVENTS'];
   const previousApiKey = process.env['PI_BG_SCRIPTED_API_KEY'];
-  const previousFooter = process.env['PI_BG_FOOTER_DISPLAY'];
-  const previousAgentDir = process.env['PI_CODING_AGENT_DIR'];
   Object.assign(process.env, isolatedTestEnv, {
-    PI_CODING_AGENT_DIR: agentDir,
-    PI_BG_FOOTER_DISPLAY: footerDisplay,
     PI_BG_SCRIPTED_SCENARIO: scenario,
     PI_BG_SCRIPTED_EVENTS: eventsPath,
     PI_BG_SCRIPTED_API_KEY: 'scripted-api-key',
@@ -85,8 +83,6 @@ async function harness(scenario: Scenario, footerDisplay = 'all') {
     restoreEnvValue('PI_BG_SCRIPTED_SCENARIO', previousScenario);
     restoreEnvValue('PI_BG_SCRIPTED_EVENTS', previousEvents);
     restoreEnvValue('PI_BG_SCRIPTED_API_KEY', previousApiKey);
-    restoreEnvValue('PI_BG_FOOTER_DISPLAY', previousFooter);
-    restoreEnvValue('PI_CODING_AGENT_DIR', previousAgentDir);
   };
   return { session, cwd, root, eventsPath, restoreEnv };
 }
@@ -113,6 +109,7 @@ interface EventDrivenContractCheck extends JsonObject {
 
 interface ProviderEvent extends JsonObject {
   callCount?: number;
+  systemPromptSha256?: string;
   summaries?: string[];
   eventDrivenContract?: EventDrivenContractCheck;
 }
@@ -252,12 +249,53 @@ async function disposeHarness(h: Awaited<ReturnType<typeof harness>>) {
 }
 
 void describe('scripted-provider completion follow-up behavior', { concurrency: false }, () => {
-  for (const footerDisplay of ['all', 'running', 'off']) {
+  // #53: a wake notification is steered, so it reaches the next model call after the current
+  // tool batch instead of waiting for the agent run to end. Holds for failures and successes.
+  for (const { scenario, outcome } of [
+    { scenario: 'failure-priority', outcome: 'failure' },
+    { scenario: 'success-priority', outcome: 'success' },
+  ] as const) {
+    void it(
+      `delivers a ${outcome} after the current tool batch without waiting for the work chain to stop`,
+      {
+        timeout: 15_000,
+      },
+      async () => {
+        const h = await harness(scenario);
+        try {
+          await h.session.prompt('Do independent work while a background task finishes.');
+          await h.session.agent.waitForIdle();
+          const events = await providerEvents(h.eventsPath);
+          const calls = events.filter((event) => event['type'] === 'provider_call');
+          assert.equal(
+            calls.length,
+            2,
+            'the notice must reach the next model call, not a later follow-up',
+          );
+          assert.match((calls[1]?.summaries ?? []).join('\n'), /<background-task-notification>/);
+          const queued = events.findIndex((event) => event['type'] === 'terminal_queued');
+          assert.equal(events[queued]?.['delivery'], 'steer');
+          const tail = events.findIndex(
+            (event) => event['type'] === 'echo' && event['value'] === 'batch tail',
+          );
+          const nextCall = events.findIndex((event) => event.callCount === 2);
+          assert.ok(
+            queued >= 0 && tail > queued && nextCall > tail,
+            'the rest of the current tool batch must finish before the notice reaches the model',
+          );
+          assert.equal(customNotifications(h.session).length, 1);
+        } finally {
+          await disposeHarness(h);
+        }
+      },
+    );
+  }
+
   void it(
-    `BUG-181 bg_run yields without polling and triggers one real follow-up with footer ${footerDisplay}`,
+    'BUG-181 bg_run yields without polling and its completion event triggers one real follow-up turn',
     { timeout: 15_000 },
     async () => {
-      const h = await harness('bg-run-follow-up', footerDisplay);
+      const h = await harness('bg-run-follow-up');
       try {
         await h.session.prompt('Start the scripted background task.');
         await waitFor(() => customNotifications(h.session).length === 1, 'background notification');
@@ -283,6 +321,13 @@ void describe('scripted-provider completion follow-up behavior', { concurrency: 
         );
         const followUpEvent = requiredAt(events, 2, 'follow-up provider event should be recorded');
         assert.equal(followUpEvent.callCount, 3);
+        // PR #38: the notification-started turn keeps a byte-identical system prompt, so the
+        // provider prompt cache prefix survives the wake-up.
+        assert.equal(
+          new Set(events.map((event) => event.systemPromptSha256)).size,
+          1,
+          'the system prompt must not change across the launch, tool, and notification turns',
+        );
         assert.match(
           (followUpEvent.summaries ?? []).join('\n'),
           /background-task-notification|Scripted Wakeup/,
@@ -309,8 +354,6 @@ void describe('scripted-provider completion follow-up behavior', { concurrency: 
       }
     },
   );
-
-  }
 
   void it(
     'notifyOnCompletion:false suppresses notification and prevents completion wakeup',
