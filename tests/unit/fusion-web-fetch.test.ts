@@ -316,6 +316,22 @@ void describe('fusion_web_fetch core', () => {
     );
   });
 
+  void it('finds the widest row without passing every row as a function argument', async () => {
+    const html = `<table>${'<tr><td>x</td></tr>'.repeat(150_000)}<tr><td>y</td><td>z</td></tr></table>`;
+    await withServer(
+      {
+        '/large-table': (_request, response) => {
+          response.writeHead(200, { 'content-type': 'text/html' });
+          response.end(html);
+        },
+      },
+      async (baseUrl) => {
+        const result = await fusionWebFetch({ url: `${baseUrl}/large-table` }, localOptions());
+        assert.match(result.content, /^\| x \|  \|/u);
+      },
+    );
+  });
+
   void it('converts HTML to markdown with links, headings, tables, and code blocks', async () => {
     const html = `<!doctype html><html><body>
       <h1>Title</h1>
