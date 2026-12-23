@@ -186,6 +186,12 @@ The default is `all`. Invalid settings fail startup with `pi_bg_config_invalid`;
 
 Full contract: [Configuration](docs/operations/configuration.md) and [Shortcuts and dock](docs/reference/shortcuts-and-dock.md).
 
+## Pi Web idle sessions
+
+Pi Web closes an idle session after 10 minutes unless a run, subagent, page lease, or extension liveness provider keeps it open. While the current session still has a running background task, this extension registers a `pi-background-tasks` provider through Pi Web's `@agegr/pi-web/session-liveness/v1` registry. Running shell tasks and the package's delegate, Fusion, attested, and managed task kinds all count; once every task reaches a terminal status (`completed`, `failed`, or `killed`), the provider reports inactive and normal idle eviction resumes. Explicit shutdown and Stop still terminate tasks.
+
+`PI_WEB_IDLE_TIMEOUT_MS=0` is no longer required as a workaround for long-running background tasks. Leave Pi Web's default idle timeout in place. On reload, the old activation releases its provider and the fresh activation re-registers for the same session, including tasks retained with `surviveReload`. Hosts without Pi Web, or with an incompatible liveness registry, run unchanged because the integration degrades to a no-op.
+
 ## Pick the right workflow
 
 | Workflow | Blocking? | Context | Tools/network/write boundary | Best for | Expected behavior |

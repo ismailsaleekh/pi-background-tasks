@@ -5,7 +5,7 @@ mode: authored
 review_policy: behavioral
 stability: stable
 covers_surfaces: []
-covers_sources: [src/core/common.ts, src/core/registry.ts, src/core/reload-shell-owner.ts, src/core/shell-policy.ts, src/core/windows-taskkill.ts]
+covers_sources: [src/core/common.ts, src/core/registry.ts, src/core/reload-shell-owner.ts, src/core/session-liveness.ts, src/core/shell-policy.ts, src/core/windows-taskkill.ts]
 ---
 # Background task runtime
 
@@ -98,6 +98,12 @@ Only `running` tasks can be stopped. Managed tasks invoke their task-owned cance
 
 Session shutdown atomically closes task admission before managed-workflow cleanup starts. For a real `reason:"reload"`, it first detaches and removes only admission-committed opted ordinary executions, then closes old publication/EventBus and applies normal stop paths to everything else. Pending survivor publication is transferred without false abandonment. For `quit`, `new`, `resume`, or `fork` (including clone), nothing transfers: all work follows normal cleanup. Registry admission/publication closure is one-way; stale lifecycle, admission, gate, lease, claim, adapter, and retry continuations cannot mutate a newer activation.
 
+## Pi Web session liveness
+
+`src/core/session-liveness.ts` registers one synchronous provider named `pi-background-tasks` per active extension session under the versioned global `Symbol.for('@agegr/pi-web/session-liveness/v1')` registry. The provider carries the exact session id and optional session file from `session_start`; its `isActive()` is cheap and scoped to the activation, returning true while any task visible to the current activation has status `running`. All supported task kinds (ordinary shell, delegate, managed/Fusion, and attested) share the registry task map, and terminal statuses `completed`, `failed`, and `killed` no longer keep the session active. Tasks that are still finalizing remain `running` until terminal metadata is durable, so completion delivery is not preempted by idle eviction.
+
+Registration is idempotent per activation/session and released synchronously during the shutdown barrier for explicit shutdown, replacement, and reload. A fresh activation after reload registers again and evaluates the tasks it imported from the reload owner. Missing, version-mismatched, malformed, or throwing registries degrade to a no-op; provider errors fail safe by reporting active. This lease only affects Pi Web's automatic idle eviction. Explicit shutdown and Stop cleanup still kill running tasks, and non-pi-web hosts keep their existing behavior. See [Configuration](../operations/configuration.md#pi-web-idle-session-liveness).
+
 ## Same-process reload owner
 
 `src/core/reload-shell-owner.ts` installs a structurally checked process-global v1 hub under `Symbol.for('pi-background-tasks.reload-shell-owner.v1')`. Identity is the length-delimited tuple `(process.pid, exact session id, canonical cwd)`. It uses random activation/claim nonces, monotonic generations, and a two-phase claim: the fresh registry imports the same task objects and durably advances audit facts before the adapter becomes visible. There is no `instanceof` protocol test, metadata scan, PID adoption, external daemon, or liveness-derived exit result.
@@ -136,4 +142,4 @@ Windows never falls back to root-only `child.kill` for tree termination. The tas
 
 ## Source ownership/reference
 
-Primary source ownership for this document is `src/core/common.ts`, `src/core/registry.ts`, `src/core/reload-shell-owner.ts`, `src/core/shell-policy.ts`, and `src/core/windows-taskkill.ts`.
+Primary source ownership for this document is `src/core/common.ts`, `src/core/registry.ts`, `src/core/reload-shell-owner.ts`, `src/core/session-liveness.ts`, `src/core/shell-policy.ts`, and `src/core/windows-taskkill.ts`.
