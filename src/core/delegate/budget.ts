@@ -199,7 +199,27 @@ export interface DelegateAdmissionInput {
   limits: DelegateLimits;
 }
 
-/** Deterministic launch-admission forecast. Pure; creates nothing. */
+function delegateRateX100(provider: string): number | undefined {
+  const setting = process.env['PI_BG_DELEGATE_BYTES_PER_TOKEN'];
+  if (setting === undefined) return undefined;
+
+  const rates = new Map<string, number>();
+  for (const entry of setting.split(',')) {
+    const match = /^([a-zA-Z0-9_.-]+)=(\d+)(?:\.(\d{1,2}))?$/u.exec(entry.trim());
+    const name = match?.[1];
+    const rate = Number(match?.[2]) * TOKEN_BUDGET_RATE_SCALE + Number((match?.[3] ?? '').padEnd(2, '0'));
+    if (!name || !Number.isSafeInteger(rate) || rate <= 0 || rates.has(name)) {
+      throw new DelegateError(
+        'PI_BG_DELEGATE_BYTES_PER_TOKEN expects comma-separated provider=rate pairs (e.g. kiro=1.5). Use each provider once and a positive number with at most two decimal places.',
+        { code: 'invalid_arguments', childCreated: false },
+      );
+    }
+    rates.set(name, rate);
+  }
+  return rates.get(provider);
+}
+
+/** Launch admission reads the provider setting before creating any artifacts. */
 export function planDelegateAdmission(input: DelegateAdmissionInput): DelegateAdmissionPlanV1 {
   const allowed = delegateAllowedInputTokens(input.route);
   const family = routeFamily(input.route);
@@ -212,6 +232,7 @@ export function planDelegateAdmission(input: DelegateAdmissionInput): DelegateAd
     familyResolution: family.resolution,
     allowedInputTokens: allowed,
     scope: 'delegate_launch',
+    delegateRateX100: delegateRateX100(family.provider),
     segments,
   });
   const conservativeEstimate = estimateInputTokens({
@@ -360,6 +381,7 @@ export function evaluateDelegateRuntimeBudget(
     familyResolution: family.resolution,
     allowedInputTokens: allowedTokens,
     scope: 'delegate_launch',
+    delegateRateX100: delegateRateX100(family.provider),
     segments: [
       {
         kind: 'known_text',

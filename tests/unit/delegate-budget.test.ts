@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
@@ -452,5 +452,56 @@ void describe('delegate limits', () => {
       'an answer must be capturable even when it is too large to inline',
     );
     assert.equal(TOKEN_BUDGET_AFFINE_F_TOKENS, 512);
+  });
+});
+
+void describe('PI_BG_DELEGATE_BYTES_PER_TOKEN', () => {
+  const key = 'PI_BG_DELEGATE_BYTES_PER_TOKEN';
+  const previous = process.env[key];
+  afterEach(() => {
+    if (previous === undefined) Reflect.deleteProperty(process.env, key);
+    else process.env[key] = previous;
+  });
+  const input = {
+    route: route(200_000, 'kiro', 'auto'),
+    childPrompt: normalText(212_910),
+    childSystemPrompt: '',
+    limits: LIMITS,
+  };
+
+  void it('uses the provider rate at launch and runtime without changing Fusion or the conservative estimate', () => {
+    Reflect.deleteProperty(process.env, key);
+    const original = planDelegateAdmission(input);
+    assert.equal(original.fits, false);
+    process.env[key] = 'local=2,kiro=1.5';
+    const plan = planDelegateAdmission(input);
+    assert.equal(plan.fits, true);
+    assert.equal(plan.launch_input_tokens_upper_bound, 142_452);
+    assert.equal(plan.route.rate_source.source, 'delegate_provider_override');
+    assert.equal(plan.route.backed, false);
+    assert.deepEqual(plan.conservative_estimate, original.conservative_estimate);
+    const runtime = evaluateDelegateRuntimeBudget(
+      { retainedInputBytes: 212_910, retainedInputMultibyteBytes: 0, retainedInputDenseBytes: 0 },
+      plan.route.allowed_input_tokens,
+      route(200_000, 'kiro', 'another-model'),
+    );
+    assert.equal(runtime.measuredTokens, plan.launch_input_tokens_upper_bound);
+    assert.equal(runtime.rateSource.source, plan.route.rate_source.source);
+    const other = planDelegateAdmission({ ...input, route: route(200_000, 'kiro-other') });
+    assert.equal(other.launch_input_tokens_upper_bound, original.launch_input_tokens_upper_bound);
+    const fusion = estimateInputTokens({
+      family: 'unknown', scope: 'fusion', delegateRateX100: 150,
+      segments: [{ kind: 'known_text', bytes: 212_910, multibyteBytes: 0, denseBytes: 0 }],
+    });
+    assert.equal(fusion.rateSource.source, 'unknown_provider_floor');
+    const refused = planDelegateAdmission({ ...input, childPrompt: normalText(300_000) });
+    assert.throws(() => assertDelegateAdmission(refused), /delegate_provider_override.*150\/100.*PI_BG_DELEGATE_BYTES_PER_TOKEN/u);
+  });
+
+  void it('rejects malformed or duplicate entries even after a matching provider', () => {
+    for (const value of ['', 'kiro', 'kiro=0', 'kiro=-1', 'kiro=1.234', 'kiro=NaN', 'kiro=1,kiro=2', 'kiro=1,bad', 'kiro/auto=1']) {
+      process.env[key] = value;
+      assert.throws(() => planDelegateAdmission(input), /PI_BG_DELEGATE_BYTES_PER_TOKEN.*provider=rate/u);
+    }
   });
 });

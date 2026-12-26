@@ -183,6 +183,10 @@ There is no shell, edit/write, network tool, recursive delegation, or Fusion in 
 
 Public admission resolves the route, package-owned child guard, and—for Anthropic routes—the package attribution extension before entering `preflightDelegateLaunch()`. Within that preflight, the hook contract is checked before capability/limit/seed/budget admission. Every refusal still occurs before child process, child session directory, or artifact root creation, leaving zero child processes and zero delegate artifacts; callers should not depend on a single absolute error-precedence order across route, guard-extension, and hook checks.
 
+Set `PI_BG_DELEGATE_BYTES_PER_TOKEN=kiro=1.5` to estimate ordinary text at 1.5 bytes per token for every Kiro model at launch and during the child session. Separate providers with commas, for example `kiro=1.5,local=2`. Each provider may appear once. Rates must be positive decimals with at most two fractional digits. Invalid settings stop the launch before the child starts.
+
+Higher rates can underestimate dense input such as Base64. The receipt and any budget refusal identify the custom rate as `delegate_provider_override`. The fixed margin, special byte classes and conservative comparison stay in place. Unlisted providers and Fusion keep their usual estimates. Unset the variable to restore the defaults.
+
 Budgets and limits:
 
 - route capacity is the declared context window minus reserves: `16,384` output, `8,192` framing, `4,096` safety tokens;

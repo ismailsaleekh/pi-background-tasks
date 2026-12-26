@@ -25,7 +25,7 @@ Every registration-owning function, imported registrar, and supported activation
 - Governed production sources: 63
 - Tool contracts extracted: 11
 - Schema IDs extracted: 51
-- Environment variable references extracted: 52
+- Environment variable references extracted: 53
 - Behavioral attestation receipts not passing: 10
 - Receipt store: `docs/attestations.json`
 
