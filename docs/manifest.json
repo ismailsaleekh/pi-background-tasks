@@ -38,7 +38,7 @@
       "state": "stale-authored-prose"
     },
     {
-      "authored_body_sha256": "sha256:7830e1eb134f17ac574b386920165326497a6cfe4af870e8fe24ba181a85f6f4",
+      "authored_body_sha256": "sha256:84a032cd160f7dc73d4a5e8c2eea12924d10c0bb4a0a181ad7e16ae57d6b5641",
       "covers_sources": [
         "extensions/anthropic-attribution-child.ts",
         "extensions/anthropic-attribution.ts",

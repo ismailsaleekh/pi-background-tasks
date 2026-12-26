@@ -1202,8 +1202,8 @@ function convertMessages(model, messages, conversationStaticSha256, cacheRetenti
                             });
                     }
                     else if (
-                    // Only Claude's own reasoning falls back to text. Another provider's reasoning sent
-                    // as assistant text can make Anthropic refuse the whole request.
+                    // Only direct-Anthropic reasoning falls back to text. Reasoning recorded under any
+                    // other provider or API sent as assistant text can make Anthropic refuse the request.
                     message['provider'] === 'anthropic' &&
                         message['api'] === 'anthropic-messages' &&
                         block['redacted'] !== true &&
