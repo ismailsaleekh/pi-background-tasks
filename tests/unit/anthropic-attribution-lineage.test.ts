@@ -303,6 +303,40 @@ void describe('Anthropic attribution lineage recovery (#14)', () => {
     });
   }
 
+  void it('resets a pre-#61 prefix containing foreign reasoning once, then chains normally', async (t) => {
+    const { send, payloads } = harness(t);
+    const history = (block: JsonObject): PiStreamContext => ({
+      ...initialContext,
+      messages: [
+        ...initialContext.messages,
+        {
+          role: 'assistant',
+          provider: 'other',
+          api: 'openai-completions',
+          model: 'other-model',
+          stopReason: 'stop',
+          content: [block, { type: 'text', text: 'Visible answer' }],
+        },
+        { role: 'user', content: 'Switch to Claude' },
+      ],
+    });
+    // Reproduce the old wire prefix, then resume from the original, unmodified Pi history.
+    const old = await send(history({ type: 'text', text: 'Foreign plan' }));
+    const resumed = continuation(history({ type: 'thinking', thinking: 'Foreign plan' }), old);
+    const current = await send(resumed);
+    assert.equal(previousId(payloads[1]), null);
+    assert.deepEqual(signedBlocks(payloads[1]), []);
+    assert.ok(!blocks(payloads[1]).some((block) => block['text'] === 'Foreign plan'));
+
+    const next = await send(continuation(resumed, current));
+    assert.equal(next.stopReason, 'stop', next.errorMessage);
+    assert.equal(previousId(payloads[2]), current.responseId);
+    assert.deepEqual(
+      signedBlocks(payloads[2]).map((block) => block['signature'] ?? block['data']),
+      ['sig-msg_2', 'redacted-msg_2'],
+    );
+  });
+
   void it('recovers a reload that drops earlier thinking while retaining stale lineage', async (t) => {
     const { send, payloads } = harness(t);
     const first = await send(initialContext);
