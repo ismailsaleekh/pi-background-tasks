@@ -1868,7 +1868,14 @@ function convertMessages(
                     signature,
                   },
             );
-          } else if (block['redacted'] !== true && block['thinking'].trim().length > 0) {
+          } else if (
+            // Only Claude's own reasoning falls back to text. Another provider's reasoning sent
+            // as assistant text can make Anthropic refuse the whole request.
+            message['provider'] === 'anthropic' &&
+            message['api'] === 'anthropic-messages' &&
+            block['redacted'] !== true &&
+            block['thinking'].trim().length > 0
+          ) {
             content.push({ type: 'text', text: sanitizeSurrogates(block['thinking']) });
           }
           continue;

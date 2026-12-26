@@ -560,7 +560,7 @@ void describe('global Anthropic attribution extension', () => {
     assert.equal(fetch.mock.callCount(), 0);
   });
 
-  void it('BUG-192 strips Codex/ZAI opaque and redacted reasoning before Anthropic transport', () => {
+  void it('BUG-192 strips Codex/ZAI reasoning, readable and opaque, before Anthropic transport', () => {
     const params = buildAnthropicRequestParams(
       {
         provider: 'anthropic',
@@ -614,11 +614,13 @@ void describe('global Anthropic attribution extension', () => {
     );
     const serialized = JSON.stringify(params);
     assert.equal(serialized.includes('foreign-signature'), false);
-    assert.equal(serialized.includes('foreign summary'), true);
+    assert.equal(serialized.includes('foreign summary'), false);
     assert.equal(serialized.includes('foreign-redacted-data'), false);
     assert.equal(serialized.includes('[foreign redacted]'), false);
     assert.equal(serialized.includes('reasoning_content'), false);
-    assert.equal(serialized.includes('ZAI summary 😀'), true);
+    // The visible reply of a foreign turn is still replayed.
+    assert.equal(serialized.includes('"text":"answer"'), true);
+    assert.equal(serialized.includes('ZAI summary 😀'), false);
     assert.deepEqual(params['thinking'], {
       type: 'adaptive',
       block_binding: { prefix_mismatch_behavior: 'error' },
