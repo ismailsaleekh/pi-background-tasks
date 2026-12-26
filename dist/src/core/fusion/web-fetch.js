@@ -605,7 +605,9 @@ function tableToMarkdown(tableHtml) {
     }
     if (rows.length === 0)
         return '';
-    const columnCount = Math.max(...rows.map((row) => row.length));
+    let columnCount = 0;
+    for (const row of rows)
+        columnCount = Math.max(columnCount, row.length);
     const normalizedRows = rows.map((row) => [...row, ...Array.from({ length: columnCount - row.length }, () => '')]);
     const header = normalizedRows[0] ?? [];
     const separator = Array.from({ length: columnCount }, () => '---');
