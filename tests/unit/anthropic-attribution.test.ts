@@ -610,80 +610,54 @@ void describe('global Anthropic attribution extension', () => {
           { role: 'user', content: 'continue' },
         ],
       },
-      { reasoning: 'high' },
+      { reasoning: 'high', cacheRetention: 'none' },
     );
-    const serialized = JSON.stringify(params);
-    assert.equal(serialized.includes('foreign-signature'), false);
-    assert.equal(serialized.includes('foreign summary'), false);
-    assert.equal(serialized.includes('foreign-redacted-data'), false);
-    assert.equal(serialized.includes('[foreign redacted]'), false);
-    assert.equal(serialized.includes('reasoning_content'), false);
-    // The visible reply of a foreign turn is still replayed.
-    assert.equal(serialized.includes('"text":"answer"'), true);
-    // The thinking-only ZAI turn is dropped whole, not emitted as an empty assistant message.
-    const messages = params['messages'];
-    assert.ok(Array.isArray(messages));
-    assert.deepEqual(
-      messages.map((message) => (isJsonObject(message) ? message['role'] : undefined)),
-      ['user', 'assistant', 'user', 'user'],
-    );
-    assert.equal(serialized.includes('ZAI summary 😀'), false);
+    // Keep the Codex answer, but no empty assistant turn for the thinking-only ZAI reply.
+    assert.deepEqual(params['messages'], [
+      { role: 'user', content: [{ type: 'text', text: 'start' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      { role: 'user', content: [{ type: 'text', text: 'continue through ZAI' }] },
+      { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+    ]);
     assert.deepEqual(params['thinking'], {
       type: 'adaptive',
       block_binding: { prefix_mismatch_behavior: 'error' },
     });
   });
-  void it('omits reasoning unless both provider and API are direct Anthropic', () => {
-    const turn = (provenance: Record<string, string>, label: string) => [
-      {
-        role: 'assistant' as const,
-        ...provenance,
-        stopReason: 'stop' as const,
-        content: [
-          { type: 'thinking' as const, thinking: `reasoning ${label}`, thinkingSignature: '' },
-          { type: 'text' as const, text: `answer ${label}` },
+
+  void it('falls back to text only for direct Anthropic reasoning without a replay receipt', () => {
+    const direct = { provider: 'anthropic', api: 'anthropic-messages', model: 'claude-fable-5-1' };
+    const answer = { type: 'text', text: 'answer' };
+    for (const [source, expected] of [
+      [{ ...direct, provider: 'third-party' }, [answer]],
+      [{ ...direct, api: 'openai-completions' }, [answer]],
+      [{}, [answer]],
+      [direct, [{ type: 'text', text: 'summary' }, answer]],
+    ] as const) {
+      const params = buildAnthropicRequestParams(
+        { provider: 'anthropic', id: direct.model, maxTokens: 128_000, reasoning: true },
+        {
+          messages: [
+            { role: 'user', content: 'start' },
+            {
+              role: 'assistant',
+              ...source,
+              stopReason: 'stop',
+              content: [{ type: 'thinking', thinking: 'summary' }, answer],
+            },
+          ],
+        },
+        { reasoning: 'high', cacheRetention: 'none' },
+      );
+      assert.deepEqual(
+        params['messages'],
+        [
+          { role: 'user', content: [{ type: 'text', text: 'start' }] },
+          { role: 'assistant', content: expected },
         ],
-      },
-      { role: 'user' as const, content: `after ${label}` },
-    ];
-    const params = buildAnthropicRequestParams(
-      {
-        provider: 'anthropic',
-        id: 'claude-fable-5-1',
-        maxTokens: 128_000,
-        reasoning: true,
-      },
-      {
-        messages: [
-          { role: 'user', content: 'start' },
-          // A third-party host of the Anthropic API: right API, foreign provider.
-          ...turn(
-            { provider: 'minimax', api: 'anthropic-messages', model: 'MiniMax-M2' },
-            'foreign-provider',
-          ),
-          // Claude served through another API: right provider, foreign API.
-          ...turn(
-            { provider: 'anthropic', api: 'openai-completions', model: 'claude-fable-5-1' },
-            'foreign-api',
-          ),
-          // A turn recorded without provenance.
-          ...turn({}, 'no-provenance'),
-          // Direct Anthropic without a lineage receipt: not replayable, readable.
-          ...turn(
-            { provider: 'anthropic', api: 'anthropic-messages', model: 'claude-fable-5-1' },
-            'direct-anthropic',
-          ),
-        ],
-      },
-      { reasoning: 'high' },
-    );
-    const serialized = JSON.stringify(params);
-    for (const label of ['foreign-provider', 'foreign-api', 'no-provenance']) {
-      assert.equal(serialized.includes(`reasoning ${label}`), false, label);
-      assert.equal(serialized.includes(`"text":"answer ${label}"`), true, label);
+        JSON.stringify(source),
+      );
     }
-    assert.equal(serialized.includes('"text":"reasoning direct-anthropic"'), true);
-    assert.equal(serialized.includes('"text":"answer direct-anthropic"'), true);
   });
 
   void it('BUG-193 owns hookless compaction attribution from request-scoped sessionId', async () => {
@@ -826,6 +800,8 @@ void describe('global Anthropic attribution extension', () => {
               model: 'gpt-5.5',
               stopReason: 'toolUse',
               content: [
+                { type: 'thinking', thinking: 'foreign tool plan' },
+                { type: 'text', text: 'Checking both files.' },
                 {
                   type: 'toolCall',
                   id: invalidToolId,
@@ -909,6 +885,10 @@ void describe('global Anthropic attribution extension', () => {
         },
       ]);
 
+      assert.deepEqual(blocks('assistant', 'text'), [
+        { type: 'text', text: 'Checking both files.' },
+      ]);
+      assert.deepEqual(blocks('assistant', 'thinking'), []);
       const toolUses = blocks('assistant', 'tool_use');
       assert.equal(toolUses.length, 2);
       const normalizedToolUse = toolUses.find((block) => block['name'] === 'read_image');

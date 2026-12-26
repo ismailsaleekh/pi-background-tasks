@@ -54,8 +54,8 @@ const NATIVE_ATTESTATION_PLACEHOLDER = '00000';
 const ANTHROPIC_CACHE_CONTROL_BREAKPOINT_LIMIT = 4;
 const ANTHROPIC_LINEAGE_DIAGNOSTIC_TYPE = 'anthropic-cache-lineage';
 const ANTHROPIC_LINEAGE_SCHEMA = 'pi-anthropic-attribution.lineage.v1';
-// Bump whenever any system/tool/message wire projection changes. Old receipts then
-// become legacy and cannot authorize signature replay under a rewritten prefix.
+// Bump for incompatible changes not detected by the profile and prefix hashes.
+// A changed request prefix already invalidates replay for just that history.
 const ANTHROPIC_PROJECTION_VERSION = 3;
 const ANTHROPIC_OFFICIAL_ORIGIN = 'https://api.anthropic.com';
 const ANTHROPIC_BETA_MESSAGES_URL = `${ANTHROPIC_OFFICIAL_ORIGIN}/v1/messages?beta=true`;
@@ -1188,6 +1188,9 @@ function convertMessages(model, messages, conversationStaticSha256, cacheRetenti
                 if (block['type'] === 'thinking') {
                     if (typeof block['thinking'] !== 'string')
                         throw new Error('Anthropic attribution encountered malformed assistant thinking');
+                    // Other providers' reasoning is not a visible reply. Never send it as text (#61).
+                    if (message.provider !== 'anthropic' || message.api !== 'anthropic-messages')
+                        continue;
                     const signature = typeof block['thinkingSignature'] === 'string' ? block['thinkingSignature'] : '';
                     if (preserveThinking && signature.trim().length > 0) {
                         content.push(block['redacted'] === true
@@ -1201,13 +1204,7 @@ function convertMessages(model, messages, conversationStaticSha256, cacheRetenti
                                 signature,
                             });
                     }
-                    else if (
-                    // Only direct-Anthropic reasoning falls back to text. Reasoning recorded under any
-                    // other provider or API sent as assistant text can make Anthropic refuse the request.
-                    message['provider'] === 'anthropic' &&
-                        message['api'] === 'anthropic-messages' &&
-                        block['redacted'] !== true &&
-                        block['thinking'].trim().length > 0) {
+                    else if (block['redacted'] !== true && block['thinking'].trim().length > 0) {
                         content.push({ type: 'text', text: sanitizeSurrogates(block['thinking']) });
                     }
                     continue;
