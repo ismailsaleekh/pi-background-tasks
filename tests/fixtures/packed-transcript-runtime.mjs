@@ -5,6 +5,7 @@ import { findPackageJSON } from 'node:module';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Type } from 'typebox';
 import { installFusionFakePi } from '../helpers/fusion-fake-pi.ts';
 
 const [packedRoot, hostPackage, root] = process.argv.slice(2);
@@ -30,7 +31,7 @@ assert.equal(typeof aiEntry, 'string');
 assert.ok(aiEntry.startsWith('./'));
 const ai = await import(pathToFileURL(resolve(dirname(aiManifestPath), aiEntry)).href);
 const transcriptHost = typeof ai.getCurrentSystemPrompt === 'function';
-if (/^0\.86\./u.test(manifest.version)) assert.equal(transcriptHost, true);
+if (!/^0\.8[1-5]\./u.test(manifest.version)) assert.equal(transcriptHost, true);
 
 const cwd = join(root, 'project');
 const agentDir = join(root, 'agent');
@@ -57,7 +58,7 @@ Object.assign(process.env, {
 const tool = (name, description = name) => ({
   name,
   description,
-  parameters: ai.Type.Object({ path: ai.Type.String() }),
+  parameters: Type.Object({ path: Type.String() }),
 });
 const initial = {
   role: 'system',

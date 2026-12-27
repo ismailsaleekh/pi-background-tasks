@@ -1,0 +1,50 @@
+name: Pi compatibility
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  pinned:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:compat
+
+  transcript:
+    strategy:
+      fail-fast: false
+      matrix:
+        # A new upstream release should not block unrelated PRs.
+        pi: ${{ fromJSON(github.event_name == 'pull_request' && '["0.86.1"]' || '["0.86.1","latest"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:runtime
+      - name: Install isolated Pi host
+        run: npm install --prefix "$RUNNER_TEMP/host" --ignore-scripts --no-audit --no-fund '@earendil-works/pi-coding-agent@${{ matrix.pi }}'
+      - name: Verify packaged transcript against Pi ${{ matrix.pi }}
+        env:
+          PI_BG_TEST_HOST_PACKAGE: ${{ runner.temp }}/host/node_modules/@earendil-works/pi-coding-agent
+        run: |
+          version=$(node -p 'require(process.env.PI_BG_TEST_HOST_PACKAGE + "/package.json").version')
+          echo "Testing Pi $version"
+          node --import tsx --test tests/package/lazy-packed-missing-module.test.ts
+          echo "Packed transcript passed on Pi $version" >> "$GITHUB_STEP_SUMMARY"
