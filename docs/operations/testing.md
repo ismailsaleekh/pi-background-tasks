@@ -53,7 +53,8 @@ From current `package.json`:
 | Full | `npm run test:full` | Default + PTY + agent-loop. |
 | Smoke | `npm run smoke` | Isolated load-only `/jobs`. |
 | Large context smoke | `npm run smoke:large-context` | Offline Fusion context/budget reproduction; no inference/child spawn. |
-| Compatibility | `npm run test:compat` | Release-only exact Pi version install/compat plus current-host witness. |
+| Compatibility | `npm run test:compat` | CI and release: exact Pi installs through 0.86.1 plus current-host Fusion replay. |
+| Packed transcript | `Pi compatibility` | Pi 0.86.1 on PRs; daily and manual runs also test npm `latest` in a separate install. The newest locally verified transcript host is Pi 1.12.0. Record the newest passing version from the job summary in release notes. |
 | Pack | `npm run pack:dry-run` | Release payload preview. |
 | Docs generate | `npm run docs:generate` | Regenerates generated docs regions/index/manifest. |
 | Docs verify | `npm run docs:verify` | Offline, read-only deterministic docs freshness verification; renders generated files twice in memory and reports semantic receipt freshness without requiring it. |
